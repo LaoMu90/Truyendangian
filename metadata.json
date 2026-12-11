@@ -1,0 +1,6 @@
+{
+  "name": "Làng Cười Shorts",
+  "description": "Xưởng sản xuất video hoạt hình truyện cười dân gian Việt Nam đồng nhất nhân vật, bối cảnh, lồng tiếng miền Bắc và phụ đề tự động chuẩn YouTube Shorts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

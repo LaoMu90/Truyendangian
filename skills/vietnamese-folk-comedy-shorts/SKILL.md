@@ -1,0 +1,57 @@
+---
+name: vietnamese-folk-comedy-shorts
+description: >
+  Skill sản xuất trọn gói video hoạt hình YouTube Shorts (9:16, 1080x1920) từ
+  tiêu đề hoặc nội dung truyện cười dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
+  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc và phụ đề tự động.
+---
+
+# Vietnamese Folk Comedy YouTube Shorts Production Skill
+
+Skill này biến đầu vào cực ngắn (**chỉ tên truyện** hoặc **đoạn truyện thô**) thành một gói sản xuất video hoạt hình dọc **9:16 (1080×1920)** hoàn chỉnh sẵn sàng đăng lên YouTube Shorts.
+
+## 1. Quy Tắc Bắt Buộc Khi Áp Dụng
+
+1. **Đầu vào linh hoạt**:
+   - Nếu người dùng chỉ đưa **tiêu đề** (ví dụ: *"Thầy bói xem voi"*, *"Lợn cưới áo mới"*, *"Treo biển"*, *"Tam đại con gà"*): tái hiện đầy đủ cốt truyện dân gian kinh điển, giữ nguyên thông điệp và cú twist gây cười.
+   - Nếu người dùng dán **nội dung truyện**: chuyển thể trung thành các tình tiết đắt giá nhất thành 4–6 phân đoạn Shorts.
+2. **Giọng điệu miền Bắc đồng nhất**:
+   - Đọc kỹ [`references/northern_dialect_and_voices.md`](references/northern_dialect_and_voices.md) trước khi viết lời thoại.
+   - Sử dụng khẩu khí, từ đệm và cách xưng hô đặc trưng đồng bằng Bắc Bộ.
+3. **Đồng nhất nhân vật & bối cảnh**:
+   - Đọc kỹ [`references/character_and_setting_schema.md`](references/character_and_setting_schema.md).
+   - Khóa `CharacterDNA` (kiểu áo, mã màu chính/phụ, mũ/khăn, râu, kính, đạo cụ, giọng đọc) ngay từ đầu và giữ nguyên trong mọi phân đoạn.
+   - Khóa `SettingId` trong 5 bối cảnh làng quê Bắc Bộ (`banyan_yard`, `country_road`, `thatched_house`, `village_market`, `mandarin_hall`).
+
+---
+
+## 2. Quy Trình 4 Bước Sản Xuất Shorts
+
+### Bước 1 — Phân Tích Nhịp Truyện (35–55 giây)
+Chia truyện thành **4–6 phân đoạn (segments)** theo cấu trúc giữ chân người xem YouTube Shorts:
+1. **Hook (0–4s)**: Đặt tình huống trớ trêu hoặc câu hỏi gây tò mò ngay câu đầu tiên.
+2. **Mở màn**: Giới thiệu nhân vật đồng nhất trong bối cảnh làng quê.
+3. **Leo thang**: Các màn đối đáp tung hứng hài hước (1–2 câu ngắn mỗi lượt).
+4. **Cao trào**: Hành động hoặc lời nói đẩy mâu thuẫn lên đỉnh điểm (`cameraMotion: "static-shake"`).
+5. **Chốt hạ**: Cú twist gây cười cuối truyện kèm lời bình hóm hỉnh của Người kể chuyện.
+
+### Bước 2 — Khóa Character Bible & Phân Vai Giọng Đọc
+- Tối đa 1–4 nhân vật chính + 1 `narrator` (Người kể chuyện).
+- Phân giọng đọc cố định cho từng nhân vật (`Charon`, `Puck`, `Fenrir`, `Kore`, `Zephyr`) để người xem nhận diện ngay khi đối thoại.
+- Tách riêng 2 trường cho mỗi câu thoại:
+  - `text`: Lời đọc cho AI TTS (cho phép nhịp cảm xúc như `<laugh>` hoặc `<breath>`).
+  - `subtitleText`: Phụ đề sạch hiển thị trên video (≤ 12 từ mỗi câu, không chứa thẻ XML).
+
+### Bước 3 — Lồng Tiếng Giọng Miền Bắc & Đồng Bộ Phụ Đề
+- Thiết lập chỉ dẫn phong cách TTS:
+  `"Authentic Northern Vietnamese (Hanoi accent) folk storyteller, crisp Northern tones, lively comedic timing for YouTube Shorts."`
+- Hỗ trợ đối thoại 2 nhân vật (`multiSpeakerVoiceConfig` với đúng 2 `speakerVoiceConfigs`) hoặc đơn thoại (`voiceConfig`).
+- Đo chính xác thời lượng file WAV đầu ra (24kHz mono 16-bit) để tính mốc thời gian cho từng dòng phụ đề và file `.srt`.
+
+### Bước 4 — Dựng Khung Hình 9:16 & Xuất MP4 Chuẩn YouTube Shorts
+- Độ phân giải xuất: `1080×1920`, tốc độ khung hình `24fps`.
+- Vùng an toàn hiển thị:
+  - Hook Banner đặt ở phía trên (`y ≈ 128px`).
+  - Phụ đề tự động đặt ở khoảng `y ≈ 1300–1450px` (tránh bị che bởi mô tả dưới và cụm nút tương tác bên phải của YouTube Shorts).
+- Âm thanh: Trộn giọng lồng tiếng miền Bắc với nhạc nền ngũ cung (đàn tranh/sáo trúc nhẹ ở mức `15%–25%`), nén `libx264 (yuv420p)` + `aac (48kHz, 192kbps)` với `+faststart`.
+- Kèm theo bộ **YouTube Shorts Metadata**: Tiêu đề (`< 70 ký tự`), mô tả, bộ `#hashtags` và bình luận ghim gợi mở tương tác.
