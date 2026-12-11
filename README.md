@@ -1,8 +1,8 @@
-# Làng Cười Shorts — Skill & Studio Làm Video Hoạt Hình Truyện Cười Dân Gian Việt Nam
+# Làng Cười Shorts — Skill & Studio Làm Video Hoạt Hình Truyện Dân Gian Việt Nam
 
-Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện cười dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có:
+Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có:
 
-- **Đồng nhất nhân vật & bối cảnh**: Khóa tạo hình trang phục truyền thống Bắc Bộ (áo dài khăn đóng, áo nâu sòng, áo tứ thân yếm đào, mũ cánh chuồn, gậy trúc, quạt giấy...) và 5 bối cảnh làng quê Bắc Bộ xuyên suốt toàn bộ video.
+- **Đồng nhất nhân vật & bối cảnh**: Khóa tạo hình trang phục truyền thống Bắc Bộ (áo dài khăn đóng, áo nâu sòng, áo tứ thân yếm đào, mũ cánh chuồn, gậy trúc, quạt giấy...) cùng 12 bối cảnh phù hợp từng hoàn cảnh câu chuyện.
 - **Lồng tiếng giọng miền Bắc chuẩn mực**: Tự động biên kịch theo khẩu khí dân gian Bắc Bộ và tạo giọng đọc AI với sắc thái hóm hỉnh, biểu cảm.
 - **Phụ đề tự động căn chuẩn âm thanh**: Burn-in phụ đề karaoke nổi bật ở vùng an toàn YouTube Shorts và xuất file `.srt` đồng bộ mili-giây.
 - **Xuất file MP4 hoàn chỉnh**: Trộn giọng đọc, nhạc nền ngũ cung (đàn tranh / sáo trúc) và xuất file H.264/AAC `.mp4` sẵn sàng đăng tải.

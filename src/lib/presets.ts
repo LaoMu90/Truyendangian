@@ -36,6 +36,41 @@ export const SETTING_ASSETS: Record<
     description: 'Gian nhà gỗ lim, sập gụ tủ chè và đèn lồng ấm áp',
     imageSrc: '/src/assets/images/bg_mandarin_hall_1796997464354.jpg',
   },
+  garden_well: {
+    label: 'Vườn nhà & Bờ giếng',
+    description: 'Sân vườn gạch rêu, bụi chuối, giàn cây và góc giếng sau nhà',
+    imageSrc: '/src/assets/images/bg_garden_well_1797007638102.jpg',
+  },
+  rice_paddy: {
+    label: 'Cánh đồng lúa & Bờ đê',
+    description: 'Đồng lúa chín vàng, bờ đê uốn lượn và dãy núi xa xa',
+    imageSrc: '/src/assets/images/bg_rice_paddy_1797007639400.jpg',
+  },
+  river_dock: {
+    label: 'Bến sông & Con đò',
+    description: 'Cầu tre bên bến nước, con đò nhỏ và hàng liễu rủ',
+    imageSrc: '/src/assets/images/bg_river_dock_1797007640204.jpg',
+  },
+  bamboo_forest: {
+    label: 'Rừng trúc & Núi đá',
+    description: 'Rừng trúc xanh thẳm, lối mòn xuyên núi và nắng sớm',
+    imageSrc: '/src/assets/images/bg_bamboo_forest_1797007639561.jpg',
+  },
+  royal_palace: {
+    label: 'Hoàng cung & Điện rồng',
+    description: 'Sân rồng uy nghi, cột son chạm rồng và đèn lồng cung đình',
+    imageSrc: '/src/assets/images/bg_royal_palace_1797007654990.jpg',
+  },
+  heaven_clouds: {
+    label: 'Thiên đình & Mây trời',
+    description: 'Cổng trời giữa biển mây ngũ sắc của Ngọc Hoàng, Ông Bụt, Cô Tiên',
+    imageSrc: '/src/assets/images/bg_heaven_clouds_1797007654582.jpg',
+  },
+  village_festival: {
+    label: 'Hội làng & Trống hội',
+    description: 'Cờ ngũ sắc tung bay, trống hội và sân đình náo nhiệt ngày lễ',
+    imageSrc: '/src/assets/images/bg_village_festival_1797007656484.jpg',
+  },
 };
 
 export const CHARACTER_FORM_CATALOG: Record<
@@ -67,7 +102,8 @@ export const SCENE_PROP_CATALOG: Record<ScenePropId, string> = {
   wooden_sign: 'Biển gỗ bán cá',
   tea_set: 'Bộ ấm chén nước chè',
   gold_bowl: 'Bát vàng',
-  stone_well: 'Giếng đá',
+  stone_well: 'Giếng nước đá làng quê',
+  well_goby_fish: 'Giếng nước & Cá bống (Tấm Cám)',
   custom_svg: 'Đạo cụ tự tạo (AI)',
 };
 
@@ -80,9 +116,16 @@ export const STORY_PRESETS: StoryPreset[] = [
     content: 'Thầy bói xem voi',
   },
   {
+    id: 'tam-nuoi-ca-bong',
+    title: 'Tấm Cám - Nuôi cá bống',
+    era: 'Cổ tích Việt Nam',
+    summary: 'Cô Tấm gọi "Bống bống bang bang" bên giếng nước và được Ông Bụt giúp đỡ.',
+    content: 'Tấm Cám - Nuôi cá bống dưới giếng',
+  },
+  {
     id: 'so-dua',
     title: 'Sọ Dưa đi chăn bò',
-    era: 'Cổ tích hài hước',
+    era: 'Cổ tích dân gian',
     summary: 'Chàng Sọ Dưa tròn lăn lóc thổi sáo chăn bò khiến cô út nhà phú ông đem lòng thương.',
     content: 'Sọ Dưa đi chăn bò',
   },
@@ -96,7 +139,7 @@ export const STORY_PRESETS: StoryPreset[] = [
   {
     id: 'lon-cuoi-ao-moi',
     title: 'Lợn cưới áo mới',
-    era: 'Truyện cười khoe của',
+    era: 'Truyện dân gian khoe của',
     summary: 'Hai anh chàng thích khoe của gặp nhau giữa đường làng.',
     content: 'Lợn cưới áo mới',
   },
@@ -113,6 +156,13 @@ export const STORY_PRESETS: StoryPreset[] = [
     era: 'Dân gian Bắc Bộ',
     summary: 'Cậu Cóc dũng cảm dẫn Cua, Gấu, Cọp lên thiên đình đòi mưa cho dân làng.',
     content: 'Cóc kiện trời',
+  },
+  {
+    id: 'cay-khe',
+    title: 'Ăn khế trả vàng',
+    era: 'Cổ tích dân gian',
+    summary: 'Người em hiền lành chăm cây khế được chim thần chở ra đảo vàng bằng túi ba gang.',
+    content: 'Ăn khế trả vàng',
   },
 ];
 
@@ -197,27 +247,27 @@ export function generateSkillMarkdown(project?: StoryProject | null): string {
 name: vietnamese-folk-comedy-shorts
 description: >
   Skill sản xuất trọn gói video hoạt hình YouTube Shorts (9:16, 1080x1920) từ
-  tiêu đề hoặc nội dung truyện cười dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
-  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc, tự động bổ sung nhân vật/đạo cụ mới
+  tiêu đề hoặc nội dung truyện dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
+  12 bối cảnh làng quê & cổ tích Bắc Bộ, lồng tiếng giọng miền Bắc, tự động bổ sung nhân vật/đạo cụ mới
   khi chưa có trong kho tài nguyên và xuất phụ đề tự động.
 ---
 
-# Quy Trình Sản Xuất Video Hoạt Hình Truyện Cười Dân Gian (YouTube Shorts)
+# Quy Trình Sản Xuất Video Hoạt Hình Truyện Dân Gian (YouTube Shorts)
 
 ## 1. Nguyên Tắc Cốt Lõi
-- **Định dạng**: Dọc 9:16 (1080x1920), thời lượng linh hoạt 35–180 giây (4–15 phân đoạn tùy độ dài truyện, hỗ trợ tối đa 3 phút trên YouTube Shorts).
-- **Ngôn ngữ & Giọng điệu**: 100% giọng điệu miền Bắc chuẩn mực, sử dụng khẩu khí dân gian Bắc Bộ (*"thưa các bác"*, *"ấy thế mà"*, *"chả là"*, *"cơ mà"*, *"rõ khổ"*, *"nhá"*).
-- **Đồng nhất tuyệt đối & Tự mở rộng kho tài nguyên**: Khóa Character Bible từ kho có sẵn (\`human\`, \`coconut_shell\`, \`animal_cat\`, \`animal_dog\`, \`animal_frog\`) và đạo cụ dân gian; nếu truyện xuất hiện nhân vật hoặc đạo cụ chưa có trong kho, AI tự động sinh vector \`custom_svg\` đồng nhất nét vẽ và lưu vào kho tài nguyên.
+- **Định dạng**: Dọc 9:16 (1080x1920), thời lượng linh hoạt 25–180 giây (4–15 phân đoạn tùy độ dài truyện, hỗ trợ tối đa 3 phút trên YouTube Shorts).
+- **Ngôn ngữ & Giọng điệu**: 100% giọng điệu miền Bắc chuẩn mực, sử dụng khẩu khí dân gian Bắc Bộ (*"thưa các bác"*, *"ấy thế mà"*, *"chả là"*, *"cơ mà"*, *"rõ khổ"*, *"nhá"*). Tuyệt đối không chèn nhãn "Người kể chuyện" vào lời đọc.
+- **Đồng nhất tuyệt đối & Tự mở rộng kho tài nguyên**: Khóa Character Bible từ kho có sẵn (\`human\`, \`ong_but\`, \`co_tien\`, \`coconut_shell\`, \`animal_cat\`, \`animal_dog\`, \`animal_frog\`) và đạo cụ dân gian (bao gồm \`well_goby_fish\` giếng nước & cá bống, \`stone_well\`...); nếu truyện xuất hiện nhân vật hoặc đạo cụ chưa có trong kho, AI tự động sinh vector \`custom_svg\` đồng nhất nét vẽ và lưu vào kho tài nguyên.
 
 ## 2. Bước 1 — Xây Dựng Character Bible & Storyboard
 1. Nhận đầu vào: Chỉ cần **Tên truyện** hoặc **Nội dung truyện thô**.
-2. Kiểm tra kho nhân vật/đạo cụ: Dùng mẫu có sẵn (Sọ Dưa, Mèo Trạng Quỳnh, Trạng Nguyên, Cô Tấm, Phú Ông, Thầy Bói...) hoặc tự động tạo SVG nhân vật/đạo cụ mới nếu chưa có.
-3. Khóa bối cảnh Bắc Bộ (*Sân đình cây đa, Đường làng lũy tre, Nhà tranh sân gạch, Chợ quê quán nước, Nhà gỗ phú ông*).
-4. Chia 4–15 nhịp theo thời lượng mục tiêu (35s–180s): **Hook (0–4s) -> Mở đầu -> Leo thang (nhiều hồi với truyện dài) -> Cao trào -> Chốt hạ gây cười**.
+2. Kiểm tra kho nhân vật/đạo cụ: Dùng mẫu có sẵn (Ông Bụt, Cô Tiên, Sọ Dưa, Mèo Trạng Quỳnh, Trạng Nguyên, Cô Tấm, Cậu bé/Cô bé, Phú Ông, Thầy Bói...) hoặc tự động tạo SVG nhân vật/đạo cụ mới nếu chưa có.
+3. Thay đổi linh hoạt **12 bối cảnh** theo từng tình huống truyện (*Sân đình cây đa, Đường làng lũy tre, Nhà tranh sân gạch, Chợ quê quán nước, Nhà gỗ phú ông, Vườn nhà & Bờ giếng, Cánh đồng lúa & Bờ đê, Bến sông & Con đò, Rừng trúc & Núi đá, Hoàng cung & Điện rồng, Thiên đình & Mây trời, Hội làng & Trống hội*).
+4. Chia 4–15 nhịp theo thời lượng mục tiêu (25s–180s): **Hook (0–4s) -> Mở đầu -> Leo thang (nhiều hồi với truyện dài) -> Cao trào -> Chốt hạ**.
 
 ## 3. Bước 2 — Lồng Tiếng Giọng Miền Bắc & Căn Thời Gian Thực
 - Tạo audio WAV cho từng phân đoạn với chỉ dẫn phong cách *"Authentic Northern Vietnamese (Hanoi accent) folk storyteller"*.
-- Hỗ trợ đối thoại đa nhân vật (Người kể chuyện + Nhân vật) để tạo nhịp tung hứng tự nhiên.
+- Hỗ trợ đối thoại đa nhân vật trực tiếp tự nhiên, không đọc thành tiếng nhãn "Người kể chuyện".
 - Đo thời lượng WAV chính xác đến mili-giây để đồng bộ khẩu hình miệng (lip-sync) và phụ đề.
 
 ## 4. Bước 3 — Dựng Hoạt Hình 2D & Xuất File MP4 Hoàn Chỉnh
@@ -235,9 +285,9 @@ export interface GithubSkillFile {
 }
 
 export function getGithubSkillFiles(project?: StoryProject | null): GithubSkillFile[] {
-  const readmeContent = `# Làng Cười Shorts — Skill & Studio Hoạt Hình Truyện Cười Dân Gian
+  const readmeContent = `# Làng Cười Shorts — Skill & Studio Hoạt Hình Truyện Dân Gian
 
-Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện cười dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có đồng nhất nhân vật, bối cảnh Bắc Bộ, lồng tiếng giọng miền Bắc, tự động sinh thêm nhân vật/đạo cụ chưa có trong kho và xuất phụ đề tự động.
+Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có đồng nhất nhân vật, 12 bối cảnh phù hợp từng hoàn cảnh truyện, lồng tiếng giọng miền Bắc, tự động sinh thêm nhân vật/đạo cụ chưa có trong kho và xuất phụ đề tự động.
 
 ## Cấu Trúc Gói Skill Chia Sẻ Lên GitHub
 
@@ -259,9 +309,10 @@ Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể 
 - **Từ đệm cuối câu**: "nhá", "đấy", "chứ lị", "cơ", "ạ", "đây này"
 - **Thán từ dân gian Bắc Bộ**: "Ối giời ơi!", "Gớm thật!", "Khiếp!", "Úi chà!", "Bẩm cụ..."
 - **Cấm dùng từ lệch vùng miền**: "hông", "nha", "dzậy", "mắc cười quá trời", "răng rứa".
+- **Không đọc tên vai dẫn**: Không chèn "Người kể chuyện:" hay "Người kể truyện:" vào lời đọc.
 
 ## 2. Bảng Phân Vai Giọng Đọc (Gemini 3.8 TTS)
-- **Charon**: Cụ Đồ / Người kể chuyện chính (trầm ấm, nhấn nhá duyên dáng)
+- **Charon**: Cụ Đồ / Giọng dẫn truyện chính (trầm ấm, nhấn nhá duyên dáng)
 - **Puck**: Anh Tễu / Anh nông dân lém lỉnh (nhanh nhẹn, tinh nghịch)
 - **Fenrir**: Phú Ông / Quan Huyện / Thầy Bói Cả (dày, bệ vệ, hài hước)
 - **Kore**: Chị Hàng Cá / Cô Tấm (sắc sảo, rõ lời)
@@ -270,15 +321,24 @@ Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể 
 
   const schemaRef = `# Quy Chuẩn Đồng Nhất Nhân Vật, Đạo Cụ & Mở Rộng Kho Tài Nguyên
 
-## 1. 5 Bối Cảnh Làng Quê Bắc Bộ (SettingId)
+## 1. 12 Bối Cảnh Đa Dạng Cho Từng Hoàn Cảnh Truyện (SettingId)
 - \`banyan_yard\`: Sân đình cây đa & giếng nước
 - \`country_road\`: Đường làng lũy tre & đồng lúa
 - \`thatched_house\`: Nhà tranh vách đất & sân gạch
 - \`village_market\`: Chợ quê & quán nước chè
 - \`mandarin_hall\`: Nhà gỗ phú ông & công đường
+- \`garden_well\`: Vườn nhà & bờ giếng rêu phong (nuôi cá bống)
+- \`rice_paddy\`: Cánh đồng lúa & bờ đê chăn trâu
+- \`river_dock\`: Bến sông, cầu tre & con đò
+- \`bamboo_forest\`: Rừng trúc & núi đá thâm u
+- \`royal_palace\`: Hoàng cung & điện rồng triều đình
+- \`heaven_clouds\`: Thiên đình & mây trời ngũ sắc
+- \`village_festival\`: Hội làng, cờ ngũ sắc & trống hội
 
 ## 2. Hình Thái Nhân Vật (CharacterForm)
-- \`human\`: Nhân vật người dân gian
+- \`human\`: Nhân vật người dân gian (rõ nam/nữ, cậu bé/cô bé tỷ lệ nhỏ)
+- \`ong_but\`: Ông Bụt cưỡi mây, hào quang, phất trần
+- \`co_tien\`: Cô Tiên dải lụa đào, hoa sen phép
 - \`coconut_shell\`: Sọ Dưa (quả dừa tròn biết nói)
 - \`animal_cat\`: Con Mèo (truyện Trạng Quỳnh lấy mèo của chúa)
 - \`animal_dog\`: Con Chó vàng làng quê
@@ -287,7 +347,7 @@ Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể 
 
 ## 3. Trang Phục & Đạo Cụ Mở Rộng
 - \`outfitStyle\`: \`ao_dai_khan_dong\` | \`ao_nau_nong_dan\` | \`ao_tu_than_yem\` | \`quan_ao_phu_ong\` | \`thay_boi_kinh_den\` | \`trang_nguyen_ao_mao\` | \`co_tam_ao_yem\` | \`linh_le_trai\`
-- \`sceneProp\`: \`none\` | \`elephant\` | \`pig\` | \`rooster\` | \`cat\` | \`coconut_shell\` | \`royal_feast\` | \`bamboo_flute\` | \`magic_carambola\` | \`ox_cart\` | \`painting_scroll\` | \`wooden_sign\` | \`tea_set\` | \`gold_bowl\` | \`stone_well\` | \`custom_svg\`
+- \`sceneProp\`: \`none\` | \`elephant\` | \`pig\` | \`rooster\` | \`cat\` | \`coconut_shell\` | \`royal_feast\` | \`bamboo_flute\` | \`magic_carambola\` | \`ox_cart\` | \`painting_scroll\` | \`wooden_sign\` | \`tea_set\` | \`gold_bowl\` | \`stone_well\` | \`well_goby_fish\` | \`custom_svg\`
 `;
 
   const files: GithubSkillFile[] = [

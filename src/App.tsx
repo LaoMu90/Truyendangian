@@ -107,7 +107,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
         {
           id: 'l_1_1',
           speakerId: 'narrator',
-          speakerName: 'Người Kể Chuyện',
+          speakerName: 'Dẫn truyện',
           text: 'Chả là nhân buổi ế hàng, năm ông thầy bói rủ nhau đi xem voi ở sân đình.',
           subtitleText: 'Nhân buổi ế hàng, năm ông thầy bói rủ nhau đi xem voi.',
           emotion: 'funny',
@@ -171,7 +171,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
         {
           id: 'l_3_2',
           speakerId: 'narrator',
-          speakerName: 'Người Kể Chuyện',
+          speakerName: 'Dẫn truyện',
           text: 'Thế là năm thầy cãi nhau to, rút gậy phang nhau toạc đầu chảy máu, rõ khổ!',
           subtitleText: 'Thế là năm thầy phang nhau toạc đầu, rõ khổ!',
           emotion: 'laugh',
@@ -184,8 +184,8 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
   youtubeMeta: {
     title: 'Thầy Bói Xem Voi phiên bản Hoạt Hình Dân Gian 😂 #Shorts',
     description:
-      'Câu chuyện cười dân gian Việt Nam kinh điển với giọng kể miền Bắc dí dỏm. Hãy đăng ký kênh để xem thêm nhiều truyện cười làng quê!',
-    hashtags: ['#TruyenCuoiDanGian', '#ThayBoiXemVoi', '#HoatHinhVietNam', '#Shorts'],
+      'Câu chuyện dân gian Việt Nam kinh điển với giọng kể miền Bắc dí dỏm. Hãy đăng ký kênh để xem thêm nhiều truyện dân gian làng quê!',
+    hashtags: ['#TruyenDanGian', '#ThayBoiXemVoi', '#HoatHinhVietNam', '#Shorts'],
     pinnedComment: 'Các bác thấy ông thầy bói nào cãi cùn nhất?',
   },
   createdAt: new Date().toISOString(),

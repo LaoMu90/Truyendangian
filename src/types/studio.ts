@@ -3,7 +3,14 @@ export type SettingId =
   | 'country_road'
   | 'thatched_house'
   | 'village_market'
-  | 'mandarin_hall';
+  | 'mandarin_hall'
+  | 'garden_well'
+  | 'rice_paddy'
+  | 'river_dock'
+  | 'bamboo_forest'
+  | 'royal_palace'
+  | 'heaven_clouds'
+  | 'village_festival';
 
 export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'evening';
 
@@ -55,6 +62,7 @@ export type ScenePropId =
   | 'tea_set'
   | 'gold_bowl'
   | 'stone_well'
+  | 'well_goby_fish'
   | 'cat'
   | 'coconut_shell'
   | 'royal_feast'

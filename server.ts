@@ -7,30 +7,17 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
+import {
+  geminiKeyPool,
+  isDailyQuotaExhausted,
+  isRateLimitOrQuotaError,
+  isTransientServerError,
+} from './server/geminiKeyPool.ts';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
-
-const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
 
 interface WavInfo {
   sampleRate: number;
@@ -139,98 +126,49 @@ function mixVoiceAndMusicPcm(voicePcm: Buffer, musicPcm: Buffer, musicVolume: nu
   return out;
 }
 
-const modelCooldownUntil = new Map<string, number>();
-
-function isModelCoolingDown(model: string): boolean {
-  const until = modelCooldownUntil.get(model);
-  if (!until) return false;
-  if (Date.now() > until) {
-    modelCooldownUntil.delete(model);
-    return false;
-  }
-  return true;
-}
-
-function markModelQuotaExhausted(model: string, durationMs = 5 * 60 * 1000) {
-  modelCooldownUntil.set(model, Date.now() + durationMs);
-}
-
-function isDailyQuotaExhausted(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
-  return (
-    raw.includes('GenerateRequestsPerDay') ||
-    raw.includes('PerDay') ||
-    raw.includes('exceeded your current quota') ||
-    raw.includes('Quota exceeded for metric')
-  );
-}
-
-function isTransientError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
-  if (isDailyQuotaExhausted(err)) {
-    return false;
-  }
-  return (
-    raw.includes('503') ||
-    raw.includes('UNAVAILABLE') ||
-    raw.includes('high demand') ||
-    raw.includes('500') ||
-    raw.includes('INTERNAL') ||
-    raw.includes('ECONNRESET') ||
-    raw.includes('ETIMEDOUT') ||
-    raw.includes('429') ||
-    raw.includes('RESOURCE_EXHAUSTED')
-  );
-}
-
 function shouldFallbackModel(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
-  return isDailyQuotaExhausted(err) || isTransientError(err) || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED');
+  return (
+    isDailyQuotaExhausted(err) ||
+    isRateLimitOrQuotaError(err) ||
+    isTransientServerError(err)
+  );
 }
 
-async function callWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
-  let lastErr: unknown;
-  const delays = [600, 1400];
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      if (isDailyQuotaExhausted(err) || !isTransientError(err) || attempt === maxAttempts - 1) {
-        throw err;
-      }
-      const jitter = Math.floor(Math.random() * 250);
-      await new Promise((r) => setTimeout(r, (delays[attempt] ?? 1200) + jitter));
-    }
-  }
-  throw lastErr;
+function cleanSpokenLineText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(
+      /^\s*(?:người kể (?:chuyện|truyện)|người dẫn chuyện|dẫn chuyện|người kể|narrator|nguoikechuyen|nhanvat_[a-z0-9_]+|speaker[_\s]?[a-z0-9]*)\s*[:\-–]\s*/i,
+      ''
+    )
+    .replace(/\b(?:người kể (?:chuyện|truyện)|người dẫn chuyện)\s*[:\-–]\s*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 function extractGeminiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
+  const { totalKeys } = geminiKeyPool.getPoolStats();
   if (raw.includes('PERMISSION_DENIED') || raw.includes('403') || raw.includes('API_KEY_INVALID')) {
     return {
       status: 403,
       message: 'API Key chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra GEMINI_API_KEY trong Settings > Secrets.',
     };
   }
-  if (isDailyQuotaExhausted(err)) {
+  if (isDailyQuotaExhausted(err) || isRateLimitOrQuotaError(err)) {
+    const keyInfo =
+      totalKeys > 1
+        ? `Hệ thống đã tự động xoay vòng qua tất cả ${totalKeys} API Key dự phòng nhưng đều đang chạm giới hạn (429).`
+        : 'Hiện đang cấu hình 1 API Key và đã chạm giới hạn miễn phí (429). Bạn có thể thêm khóa dự phòng qua GEMINI_API_KEYS hoặc GEMINI_API_KEY_2 trong Settings > Secrets để tự động xoay vòng.';
     return {
       status: 429,
-      message:
-        'Đã hết lượt miễn phí trong ngày (Free Tier Quota) cho mô hình AI này. Vui lòng đợi chu kỳ mới hoặc dùng API Key trả phí để tiếp tục không giới hạn.',
+      message: `${keyInfo} Vui lòng đợi chu kỳ mới hoặc dùng API Key trả phí để tiếp tục không giới hạn.`,
     };
   }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
     return {
       status: 503,
       message: 'Máy chủ AI hiện đang có lưu lượng truy cập cao tạm thời (503). Vui lòng đợi vài giây rồi nhấn thử lại.',
-    };
-  }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
-    return {
-      status: 429,
-      message: 'Đã chạm giới hạn lượt gọi API miễn phí (429). Vui lòng đợi vài giây rồi thử lại.',
     };
   }
   return {
@@ -244,7 +182,7 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, ...geminiKeyPool.getPoolStats() });
   });
 
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
@@ -276,10 +214,11 @@ Requirements:
 
     let svgRes;
     try {
-      if (!isModelCoolingDown('gemini-4-hydrogen')) {
+      if (geminiKeyPool.hasReadyKey('gemini-4-hydrogen')) {
         try {
-          svgRes = await callWithRetry(
-            () =>
+          svgRes = await geminiKeyPool.executeWithRotation(
+            'gemini-4-hydrogen',
+            ({ ai }) =>
               ai.models.generateContent({
                 model: 'gemini-4-hydrogen',
                 contents: prompt,
@@ -287,33 +226,32 @@ Requirements:
                   thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 },
               }),
-            1
+            { maxTransientRetriesPerKey: 1 }
           );
         } catch (err) {
-          if (isDailyQuotaExhausted(err)) {
-            markModelQuotaExhausted('gemini-4-hydrogen');
-          }
           if (shouldFallbackModel(err)) {
-            svgRes = await callWithRetry(
-              () =>
+            svgRes = await geminiKeyPool.executeWithRotation(
+              'gemini-3.5-flash-lite',
+              ({ ai }) =>
                 ai.models.generateContent({
                   model: 'gemini-3.5-flash-lite',
                   contents: prompt,
                 }),
-              1
+              { maxTransientRetriesPerKey: 1 }
             );
           } else {
             throw err;
           }
         }
       } else {
-        svgRes = await callWithRetry(
-          () =>
+        svgRes = await geminiKeyPool.executeWithRotation(
+          'gemini-3.5-flash-lite',
+          ({ ai }) =>
             ai.models.generateContent({
               model: 'gemini-3.5-flash-lite',
               contents: prompt,
             }),
-          1
+          { maxTransientRetriesPerKey: 1 }
         );
       }
 
@@ -325,7 +263,7 @@ Requirements:
       return buildFallbackFolkSvg(kind);
     } catch (err) {
       if (fallbackOnError) {
-        console.warn(`SVG generation fallback for "${name}":`, err instanceof Error ? err.message : err);
+        console.log(`SVG generation fallback for "${name}":`, err instanceof Error ? err.message : err);
         return buildFallbackFolkSvg(kind);
       }
       throw err;
@@ -362,7 +300,7 @@ Requirements:
         savedAssets = [],
       } = req.body ?? {};
       if (!titleOrText || typeof titleOrText !== 'string' || !titleOrText.trim()) {
-        res.status(400).json({ error: 'Vui lòng nhập tên truyện hoặc nội dung truyện cười dân gian.' });
+        res.status(400).json({ error: 'Vui lòng nhập tên truyện hoặc nội dung truyện dân gian.' });
         return;
       }
 
@@ -399,17 +337,17 @@ Requirements:
         ? `\nKho tài nguyên tùy chỉnh đã có sẵn của người dùng: ${savedAssets.map((a: any) => `${a.name} (${a.kind})`).join(', ')}.`
         : '';
 
-      const systemInstruction = `Bạn là Đạo diễn & Biên kịch chuyên sản xuất video hoạt hình YouTube Shorts (dọc 9:16, hỗ trợ linh hoạt từ 25 đến tối đa 180 giây / 3 phút) chuyển thể từ TRUYỆN CƯỜI DÂN GIAN VIỆT NAM.
+      const systemInstruction = `Bạn là Đạo diễn & Biên kịch chuyên sản xuất video hoạt hình YouTube Shorts (dọc 9:16, hỗ trợ linh hoạt từ 25 đến tối đa 180 giây / 3 phút) chuyển thể từ TRUYỆN DÂN GIAN & CỔ TÍCH VIỆT NAM.
 
 NHIỆM VỤ BẮT BUỘC:
-1. Nếu người dùng chỉ nhập TÊN TRUYỆN (ví dụ: "Thầy bói xem voi", "Sọ Dưa", "Trạng Quỳnh lấy mèo", "Lợn cưới áo mới", "Tam đại con gà", "Treo biển"...), hãy tái hiện đúng cốt truyện dân gian kinh điển của Việt Nam một cách dí dỏm, trọn vẹn, giữ trọn cú twist gây cười cuối truyện. Nếu người dùng dán NỘI DUNG TRUYỆN DÀI, hãy giữ đầy đủ các tình tiết và đối đáp đắt giá tương ứng với thời lượng mục tiêu.
+1. Nếu người dùng chỉ nhập TÊN TRUYỆN (ví dụ: "Thầy bói xem voi", "Tấm Cám", "Sọ Dưa", "Trạng Quỳnh lấy mèo", "Lợn cưới áo mới", "Treo biển", "Ăn khế trả vàng"...), hãy tái hiện đúng cốt truyện dân gian kinh điển của Việt Nam một cách sinh động, trọn vẹn, giữ trọn cao trào và cái kết đắt giá. Nếu người dùng dán NỘI DUNG TRUYỆN DÀI, hãy giữ đầy đủ các tình tiết và đối đáp đắt giá tương ứng với thời lượng mục tiêu.
 2. GIỌNG ĐIỆU MIỀN BẮC & THỜI LƯỢNG MỤC TIÊU (~${clampedDuration} GIÂY):
    - Toàn bộ lời thoại và lời dẫn chuyện PHẢI dùng từ ngữ, ngữ điệu, khẩu khí đặc trưng miền Bắc (Hà Nội / đồng bằng Bắc Bộ): ví dụ "thưa các bác", "ấy thế mà", "chả là", "cơ mà", "rõ khổ", "gớm thật", "nhá", "đấy", "chứ lị", "bẩm cụ", "ối giời ơi".
    - TUYỆT ĐỐI KHÔNG dùng từ ngữ miền Nam/Trung ("hông", "nha", "dzậy", "mắc cười quá trời", "răng rứa").
    - BẮT BUỘC phân bổ đúng độ dài để khi đọc thành tiếng đạt khoảng **${clampedDuration} giây**:
      * Chia thành **${durationPlan.segRange}**.
      * Mỗi phân đoạn có **${durationPlan.linesPerSeg}**.
-     * Tổng số từ toàn bộ lời đọc ("text") nằm trong khoảng **${durationPlan.minWords}–${durationPlan.maxWords} từ** (tốc độ kể truyện tự nhiên ~2.6 từ/giây). Với truyện dài hoặc thời lượng >= 90 giây, KHÔNG tóm tắt quá cụt lủn mà phải khai thác đầy đủ diễn biến, lời đối đáp tung hứng giữa các nhân vật.
+     * Tổng số từ toàn bộ lời đọc ("text") nằm trong khoảng **${durationPlan.minWords}–${durationPlan.maxWords} từ** (tốc độ kể chuyện tự nhiên ~2.6 từ/giây). Với truyện dài hoặc thời lượng >= 90 giây, KHÔNG tóm tắt quá cụt lủn mà phải khai thác đầy đủ diễn biến, lời đối đáp tung hứng giữa các nhân vật.
 3. ĐỒNG NHẤT NHÂN VẬT, GIỚI TÍNH, TẦM VÓC & MỞ RỘNG KHO TÀI NGUYÊN:
    - Chọn hình thái nhân vật ("characterForm") ĐÚNG VỚI TRUYỆN:
      * "human": người dân gian bình thường — phân tách rõ giới tính & độ tuổi:
@@ -422,19 +360,29 @@ NHIỆM VỤ BẮT BUỘC:
      * "animal_cat": Con Mèo (ví dụ mèo trong truyện Trạng Quỳnh nuôi mèo)
      * "animal_dog": Con Chó vàng làng quê
      * "animal_frog": Cóc / Ếch dân gian (ví dụ Cóc kiện trời)
-     * "custom_svg": CHỈ DÙNG khi truyện xuất hiện nhân vật đặc biệt CHƯA CÓ trong 7 mẫu trên (ví dụ: Con Cọp, Con Gấu, Con Quạ, Chú Cuội, Thần Gió, Cá Bống...). Khi dùng "custom_svg", bắt buộc điền rõ "customVisualDescription" để hệ thống tự động vẽ thêm nhân vật đó vào kho!${savedNamesList}
-   - Chọn bối cảnh phù hợp nhất trong 5 bối cảnh làng quê Bắc Bộ có sẵn:
-     * "banyan_yard": Sân đình, cây đa, giếng nước đầu làng
-     * "country_road": Đường làng lũy tre, cánh đồng lúa
-     * "thatched_house": Nhà tranh vách đất, sân gạch, chum nước
-     * "village_market": Chợ quê, quán nước chè đầu làng
-     * "mandarin_hall": Nhà gỗ phú ông, phủ chúa, công đường, sập gụ đèn lồng
-   - Chọn đạo cụ sân khấu ("sceneProp") từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola", "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", hoặc "custom_svg" (nếu cần vật thể đặc biệt chưa có trong kho thì điền "customPropName" và "customPropDescription").
+     * "custom_svg": CHỈ DÙNG khi truyện xuất hiện nhân vật đặc biệt CHƯA CÓ trong 7 mẫu trên (ví dụ: Con Cọp, Con Gấu, Con Quạ, Chú Cuội, Thần Gió, Chim Thần...). Khi dùng "custom_svg", bắt buộc điền rõ "customVisualDescription" để hệ thống tự động vẽ thêm nhân vật đó vào kho!${savedNamesList}
+   - ĐA DẠNG BỐI CẢNH THEO TỪNG CẢNH (12 bối cảnh — KHÔNG LẶP LẠI NHÀM CHÁN):
+     Hãy đổi "settingId" linh hoạt theo đúng diễn biến từng phân đoạn:
+     * "banyan_yard": Sân đình, cây đa đầu làng
+     * "country_road": Đường làng lũy tre quanh co
+     * "thatched_house": Nhà tranh vách đất, sân gạch, sinh hoạt gia đình
+     * "village_market": Chợ quê, quán nước chè, hàng quán
+     * "mandarin_hall": Nhà gỗ phú ông, phủ chúa, công đường
+     * "garden_well": Vườn nhà, bụi chuối & bờ giếng (rất hợp cảnh Tấm nuôi cá bống, sau vườn nhà)
+     * "rice_paddy": Cánh đồng lúa, bờ đê (hợp cảnh chăn trâu, chăn bò, Sọ Dưa, đi cày)
+     * "river_dock": Bến sông, cầu tre & con đò (hợp cảnh đi đò, bắt cá tép, nhìn ra biển)
+     * "bamboo_forest": Rừng trúc, lối mòn núi đá (hợp cảnh đốn củi, gặp thú rừng, Cây Tre Trăm Đốt)
+     * "royal_palace": Hoàng cung, điện rồng (hợp cảnh gặp vua, thử hài, triều đình)
+     * "heaven_clouds": Thiên đình & mây trời ngũ sắc (hợp cảnh Cóc kiện trời, Ngọc Hoàng, Ông Bụt/Cô Tiên giáng trần)
+     * "village_festival": Hội làng, cờ ngũ sắc, trống hội ngày xuân (hợp cảnh lễ hội, rước kiệu, trẩy hội)
+   - Chọn đạo cụ sân khấu ("sceneProp") từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola", "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", "well_goby_fish", hoặc "custom_svg" (nếu cần vật thể đặc biệt chưa có trong kho thì điền "customPropName" và "customPropDescription").
+     * LƯU Ý ĐẶC BIỆT: Cảnh Tấm nuôi/gọi cá bống bên giếng nước PHẢI dùng "well_goby_fish" (vẽ giếng đá rêu phong sống động cùng chú cá bống tung tăng) kết hợp bối cảnh "garden_well"! Cảnh giếng nước không có cá dùng "stone_well".
 4. PHỤ ĐỀ & LỜI THOẠI:
    - Mỗi phân đoạn (segment) gồm ${durationPlan.linesPerSeg} (lines).
-   - "text": lời đọc cho AI lồng tiếng (có thể thêm tự nhiên nhịp cảm xúc như "<laugh>" ở câu cười chốt hạ nếu hợp lý).
-   - "subtitleText": văn bản phụ đề sạch (KHÔNG chứa thẻ <laugh> hay <breath>), ngắt vừa đẹp để hiển thị rõ trên màn hình dọc YouTube Shorts.
-   - "speakerId": dùng "narrator" cho Người kể chuyện, hoặc id nhân vật (như "char_1", "char_2") khi nhân vật đối thoại trực tiếp.`;
+   - "text": lời đọc tự nhiên cho AI lồng tiếng (có thể thêm "<laugh>" ở câu cười nếu hợp lý).
+   - TUYỆT ĐỐI KHÔNG viết các từ/cụm như "Người kể chuyện:", "Người kể truyện:", "Người dẫn chuyện:", "Dẫn chuyện:" hay tự xưng "người kể chuyện / người kể truyện" vào trong nội dung "text" và "subtitleText". Lời dẫn phải kể thẳng vào câu chuyện ngay lập tức.
+   - "subtitleText": văn bản phụ đề sạch (KHÔNG chứa thẻ <laugh> hay <breath>, KHÔNG chứa nhãn vai), ngắt vừa đẹp để hiển thị rõ trên màn hình dọc YouTube Shorts.
+   - "speakerId": dùng "narrator" cho lời dẫn truyện, hoặc id nhân vật (như "char_1", "char_2") khi nhân vật nói trực tiếp.`;
 
       const storyConfig = {
         systemInstruction,
@@ -448,7 +396,7 @@ NHIỆM VỤ BẮT BUỘC:
               narratorStyle: { type: Type.STRING, description: 'Mô tả sắc thái giọng kể chuyện miền Bắc cho truyện này.' },
               primarySettingId: {
                 type: Type.STRING,
-                description: 'Một trong: banyan_yard, country_road, thatched_house, village_market, mandarin_hall',
+                description: 'Một trong: banyan_yard, country_road, thatched_house, village_market, mandarin_hall, garden_well, rice_paddy, river_dock, bamboo_forest, royal_palace, heaven_clouds, village_festival',
               },
               characters: {
                 type: Type.ARRAY,
@@ -518,12 +466,12 @@ NHIỆM VỤ BẮT BUỘC:
                     beatLabel: { type: Type.STRING, description: 'Nhịp truyện (Mở màn, Gặp gỡ, Cao trào, Chốt hạ...)' },
                     settingId: {
                       type: Type.STRING,
-                      description: 'Một trong: banyan_yard, country_road, thatched_house, village_market, mandarin_hall',
+                      description: 'Thay đổi phù hợp hoàn cảnh từng phân đoạn: banyan_yard, country_road, thatched_house, village_market, mandarin_hall, garden_well, rice_paddy, river_dock, bamboo_forest, royal_palace, heaven_clouds, village_festival',
                     },
                     timeOfDay: { type: Type.STRING, description: 'Một trong: morning, noon, sunset, evening' },
                     sceneProp: {
                       type: Type.STRING,
-                      description: 'Một trong: none, elephant, pig, rooster, cat, coconut_shell, royal_feast, bamboo_flute, magic_carambola, ox_cart, painting_scroll, wooden_sign, tea_set, gold_bowl, stone_well, custom_svg',
+                      description: 'Một trong: none, elephant, pig, rooster, cat, coconut_shell, royal_feast, bamboo_flute, magic_carambola, ox_cart, painting_scroll, wooden_sign, tea_set, gold_bowl, stone_well, well_goby_fish, custom_svg',
                     },
                     customPropName: { type: Type.STRING, description: 'Tên đạo cụ nếu sceneProp là custom_svg' },
                     customPropDescription: { type: Type.STRING, description: 'Mô tả đạo cụ bằng tiếng Anh nếu sceneProp là custom_svg' },
@@ -580,10 +528,11 @@ NHIỆM VỤ BẮT BUỘC:
       const storyPrompt = `Hãy xây dựng trọn bộ hồ sơ nhân vật, bối cảnh đồng nhất, kịch bản phân đoạn (${durationPlan.segRange}, mục tiêu thời lượng đọc ~${clampedDuration} giây với ${durationPlan.minWords}–${durationPlan.maxWords} từ), lời lồng tiếng giọng miền Bắc và metadata YouTube Shorts cho câu chuyện sau:\n\n${titleOrText.trim()}`;
 
       let response;
-      if (!isModelCoolingDown('gemini-4-hydrogen')) {
+      if (geminiKeyPool.hasReadyKey('gemini-4-hydrogen')) {
         try {
-          response = await callWithRetry(
-            () =>
+          response = await geminiKeyPool.executeWithRotation(
+            'gemini-4-hydrogen',
+            ({ ai }) =>
               ai.models.generateContent({
                 model: 'gemini-4-hydrogen',
                 contents: storyPrompt,
@@ -592,36 +541,35 @@ NHIỆM VỤ BẮT BUỘC:
                   thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 },
               }),
-            2
+            { maxTransientRetriesPerKey: 2 }
           );
         } catch (primaryErr) {
-          if (isDailyQuotaExhausted(primaryErr)) {
-            markModelQuotaExhausted('gemini-4-hydrogen');
-          }
           if (shouldFallbackModel(primaryErr)) {
-            console.warn('Primary story model unavailable, falling back to gemini-3.5-flash-lite');
-            response = await callWithRetry(
-              () =>
+            console.log('Primary story model unavailable, falling back to gemini-3.5-flash-lite');
+            response = await geminiKeyPool.executeWithRotation(
+              'gemini-3.5-flash-lite',
+              ({ ai }) =>
                 ai.models.generateContent({
                   model: 'gemini-3.5-flash-lite',
                   contents: storyPrompt,
                   config: storyConfig,
                 }),
-              2
+              { maxTransientRetriesPerKey: 2 }
             );
           } else {
             throw primaryErr;
           }
         }
       } else {
-        response = await callWithRetry(
-          () =>
+        response = await geminiKeyPool.executeWithRotation(
+          'gemini-3.5-flash-lite',
+          ({ ai }) =>
             ai.models.generateContent({
               model: 'gemini-3.5-flash-lite',
               contents: storyPrompt,
               config: storyConfig,
             }),
-          2
+          { maxTransientRetriesPerKey: 2 }
         );
       }
 
@@ -629,7 +577,11 @@ NHIỆM VỤ BẮT BUỘC:
       const parsed = JSON.parse(rawText);
 
       // Sanitize enum values safely
-      const validSettings = new Set(['banyan_yard', 'country_road', 'thatched_house', 'village_market', 'mandarin_hall']);
+      const validSettings = new Set([
+        'banyan_yard', 'country_road', 'thatched_house', 'village_market', 'mandarin_hall',
+        'garden_well', 'rice_paddy', 'river_dock', 'bamboo_forest', 'royal_palace',
+        'heaven_clouds', 'village_festival',
+      ]);
       const validForms = new Set([
         'human', 'ong_but', 'co_tien', 'coconut_shell',
         'animal_cat', 'animal_dog', 'animal_frog', 'custom_svg',
@@ -644,7 +596,7 @@ NHIỆM VỤ BẮT BUỘC:
       const validSceneProps = new Set([
         'none', 'elephant', 'pig', 'rooster', 'cat', 'coconut_shell', 'royal_feast',
         'bamboo_flute', 'magic_carambola', 'ox_cart', 'painting_scroll',
-        'wooden_sign', 'tea_set', 'gold_bowl', 'stone_well', 'custom_svg',
+        'wooden_sign', 'tea_set', 'gold_bowl', 'stone_well', 'well_goby_fish', 'custom_svg',
       ]);
       const validVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
       const validCameras = new Set(['zoom-in', 'pan-left', 'pan-right', 'static-shake']);
@@ -773,30 +725,49 @@ NHIỆM VỤ BẮT BUỘC:
             }
           }
 
+          const segTextAll = `${s.beatLabel || ''} ${(s.lines ?? []).map((l: any) => l.text || '').join(' ')}`.toLowerCase();
+          const finalPropId =
+            (propId === 'stone_well' || propId === 'none' || propId === 'custom_svg') &&
+            /\bcá bống\b/.test(segTextAll) &&
+            /\bgiếng\b/.test(segTextAll)
+              ? 'well_goby_fish'
+              : propId;
+
+          const resolvedSetting = validSettings.has(s.settingId)
+            ? s.settingId
+            : finalPropId === 'well_goby_fish'
+            ? 'garden_well'
+            : primarySettingId;
+
           return {
             id: s.id || `seg_${idx + 1}`,
             index: idx + 1,
             beatLabel: s.beatLabel || `Phân đoạn ${idx + 1}`,
-            settingId: validSettings.has(s.settingId) ? s.settingId : primarySettingId,
+            settingId: resolvedSetting,
             timeOfDay: validTimes.has(s.timeOfDay) ? s.timeOfDay : 'morning',
-            sceneProp: propId,
-            customPropName,
-            customPropSvg,
+            sceneProp: finalPropId,
+            customPropName: finalPropId === 'custom_svg' ? customPropName : undefined,
+            customPropSvg: finalPropId === 'custom_svg' ? customPropSvg : undefined,
             cameraMotion: validCameras.has(s.cameraMotion) ? s.cameraMotion : 'zoom-in',
             ttsStatus: 'idle',
-            lines: (s.lines ?? []).map((l: any, lIdx: number) => ({
-              id: l.id || `line_${idx + 1}_${lIdx + 1}`,
-              speakerId: l.speakerId || 'narrator',
-              speakerName: l.speakerName || 'Người Kể Chuyện',
-              text: l.text || '',
-              subtitleText: (l.subtitleText || l.text || '').replace(/<[^>]+>/g, '').trim(),
-              emotion: validEmotions.has(l.emotion) ? l.emotion : 'funny',
-              action: validActions.has(l.action) ? l.action : 'talking',
-              characterIdsOnScreen:
-                Array.isArray(l.characterIdsOnScreen) && l.characterIdsOnScreen.length > 0
-                  ? l.characterIdsOnScreen.filter((cid: string) => charIds.includes(cid))
-                  : charIds.slice(0, 2),
-            })),
+            lines: (s.lines ?? []).map((l: any, lIdx: number) => {
+              const cleanedText = cleanSpokenLineText(l.text || '');
+              const cleanedSub = cleanSpokenLineText((l.subtitleText || cleanedText).replace(/<[^>]+>/g, ''));
+              const sid = l.speakerId || 'narrator';
+              return {
+                id: l.id || `line_${idx + 1}_${lIdx + 1}`,
+                speakerId: sid,
+                speakerName: sid === 'narrator' ? 'Dẫn truyện' : l.speakerName || 'Nhân vật',
+                text: cleanedText,
+                subtitleText: cleanedSub,
+                emotion: validEmotions.has(l.emotion) ? l.emotion : 'funny',
+                action: validActions.has(l.action) ? l.action : 'talking',
+                characterIdsOnScreen:
+                  Array.isArray(l.characterIdsOnScreen) && l.characterIdsOnScreen.length > 0
+                    ? l.characterIdsOnScreen.filter((cid: string) => charIds.includes(cid))
+                    : charIds.slice(0, 2),
+              };
+            }),
           };
         })
       );
@@ -806,7 +777,7 @@ NHIỆM VỤ BẮT BUỘC:
         sourceTitle: titleOrText.trim().slice(0, 80),
         sourceInput: titleOrText.trim(),
         storyTitle: parsed.storyTitle || titleOrText.trim(),
-        hookBanner: parsed.hookBanner || parsed.storyTitle || 'TRUYỆN CƯỜI DÂN GIAN',
+        hookBanner: parsed.hookBanner || parsed.storyTitle || 'TRUYỆN DÂN GIAN',
         visualThemeName: parsed.visualThemeName || 'Hoạt Hình Dân Gian Bắc Bộ',
         narratorVoiceName: validVoices.has(narratorVoiceName) ? narratorVoiceName : 'Charon',
         narratorStyle: parsed.narratorStyle || 'Giọng kể chuyện miền Bắc ấm áp, dí dỏm, nhấn nhá duyên dáng',
@@ -817,10 +788,10 @@ NHIỆM VỤ BẮT BUỘC:
         characters,
         segments,
         youtubeMeta: parsed.youtubeMeta ?? {
-          title: `${parsed.storyTitle || 'Truyện Cười Dân Gian'} 😂 #Shorts`,
-          description: 'Câu chuyện cười dân gian Việt Nam kinh điển với giọng kể miền Bắc.',
-          hashtags: ['#TruyenCuoiDanGian', '#HoatHinhVietNam', '#Shorts', '#GiongMienBac'],
-          pinnedComment: 'Bác thấy nhân vật nào hài nhất trong truyện này?',
+          title: `${parsed.storyTitle || 'Truyện Dân Gian'} 😂 #Shorts`,
+          description: 'Câu chuyện dân gian Việt Nam kinh điển với giọng kể miền Bắc.',
+          hashtags: ['#TruyenDanGian', '#HoatHinhVietNam', '#Shorts', '#GiongMienBac'],
+          pinnedComment: 'Bác thấy chi tiết nào thú vị nhất trong truyện này?',
         },
         createdAt: new Date().toISOString(),
       };
@@ -890,71 +861,63 @@ NHIỆM VỤ BẮT BUỘC:
       const runSingleSpeakerTts = async (modelName: string) => {
         const sid = speakerIds[0] || 'narrator';
         const voiceName = resolveVoice(sid);
-        const combinedText = lines.map((l: any) => l.text).join(' ');
+        const combinedText = lines.map((l: any) => cleanSpokenLineText(l.text)).filter(Boolean).join(' ');
         const stylePrompt = resolveStyle(sid, lines[0]?.emotion);
 
-        return ttsAi.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: 'user',
-              parts: [
+        return geminiKeyPool.executeWithRotation(
+          modelName,
+          ({ ttsAi }) =>
+            ttsAi.models.generateContent({
+              model: modelName,
+              contents: [
                 {
-                  text: combinedText,
-                  speechMetadata: {
-                    style: stylePrompt,
-                  },
+                  role: 'user',
+                  parts: [
+                    {
+                      text: combinedText,
+                      speechMetadata: {
+                        style: stylePrompt,
+                      },
+                    },
+                  ],
                 },
               ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName },
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName },
+                  },
+                },
               },
-            },
-          },
-        });
+            }),
+          { maxTransientRetriesPerKey: 2 }
+        );
       };
 
       let response;
 
       if (speakerIds.length <= 1) {
-        if (!isModelCoolingDown('gemini-3.8-flash-tts')) {
+        if (geminiKeyPool.hasReadyKey('gemini-3.8-flash-tts')) {
           try {
-            response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-tts'), 2);
+            response = await runSingleSpeakerTts('gemini-3.8-flash-tts');
           } catch (primaryTtsErr) {
-            if (isDailyQuotaExhausted(primaryTtsErr)) {
-              markModelQuotaExhausted('gemini-3.8-flash-tts');
-            }
-            if (shouldFallbackModel(primaryTtsErr) && !isModelCoolingDown('gemini-3.8-flash-lite-tts')) {
-              console.warn('gemini-3.8-flash-tts unavailable, falling back to gemini-3.8-flash-lite-tts');
-              try {
-                response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-              } catch (liteErr) {
-                if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
-                throw liteErr;
-              }
+            if (shouldFallbackModel(primaryTtsErr) && geminiKeyPool.hasReadyKey('gemini-3.8-flash-lite-tts')) {
+              console.log('gemini-3.8-flash-tts unavailable, falling back to gemini-3.8-flash-lite-tts');
+              response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
             } else {
               throw primaryTtsErr;
             }
           }
         } else {
-          try {
-            response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-          } catch (liteErr) {
-            if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
-            throw liteErr;
-          }
+          response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
         }
       } else {
-        // Multi-speaker mode: gemini-3.8-flash-tts requires speakerVoiceConfigs.length === 2
+        // Multi-speaker mode: use neutral speaker tags ('Alex'/'Sam') so TTS never reads 'NguoiKeChuyen' out loud
         const primarySid = speakerIds[0];
         const secondarySid = speakerIds[1];
-        const primaryLabel = primarySid === 'narrator' ? 'NguoiKeChuyen' : `NhanVat_${primarySid}`;
-        const secondaryLabel = secondarySid === 'narrator' ? 'NguoiKeChuyen' : `NhanVat_${secondarySid}`;
+        const primaryLabel = 'Alex';
+        const secondaryLabel = 'Sam';
 
         const primaryVoice = resolveVoice(primarySid);
         let secondaryVoice = resolveVoice(secondarySid);
@@ -966,8 +929,9 @@ NHIỆM VỤ BẮT BUỘC:
           const sid = l.speakerId || 'narrator';
           const usePrimary = sid === primarySid || (sid !== secondarySid && sid === 'narrator');
           const speakerLabel = usePrimary ? primaryLabel : secondaryLabel;
+          const cleanText = cleanSpokenLineText(l.text);
           return {
-            text: `${speakerLabel}: ${l.text}`,
+            text: `${speakerLabel}: ${cleanText}`,
             speechMetadata: {
               speaker: speakerLabel,
               style: resolveStyle(sid, l.emotion),
@@ -975,10 +939,11 @@ NHIỆM VỤ BẮT BUỘC:
           };
         });
 
-        if (!isModelCoolingDown('gemini-3.8-flash-tts')) {
+        if (geminiKeyPool.hasReadyKey('gemini-3.8-flash-tts')) {
           try {
-            response = await callWithRetry(
-              () =>
+            response = await geminiKeyPool.executeWithRotation(
+              'gemini-3.8-flash-tts',
+              ({ ttsAi }) =>
                 ttsAi.models.generateContent({
                   model: 'gemini-3.8-flash-tts',
                   contents: [
@@ -1009,31 +974,18 @@ NHIỆM VỤ BẮT BUỘC:
                     },
                   },
                 }),
-              2
+              { maxTransientRetriesPerKey: 2 }
             );
           } catch (multiErr) {
-            if (isDailyQuotaExhausted(multiErr)) {
-              markModelQuotaExhausted('gemini-3.8-flash-tts');
-            }
             if (shouldFallbackModel(multiErr)) {
-              console.warn('Multi-speaker TTS unavailable, falling back to single-speaker gemini-3.8-flash-lite-tts');
-              try {
-                response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-              } catch (liteErr) {
-                if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
-                throw liteErr;
-              }
+              console.log('Multi-speaker TTS unavailable, falling back to single-speaker gemini-3.8-flash-lite-tts');
+              response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
             } else {
               throw multiErr;
             }
           }
         } else {
-          try {
-            response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-          } catch (liteErr) {
-            if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
-            throw liteErr;
-          }
+          response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
         }
       }
 

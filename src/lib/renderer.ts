@@ -623,7 +623,8 @@ function drawSceneProp(
   ctx: CanvasRenderingContext2D,
   prop: ScenePropId,
   t: number,
-  customPropSvg?: string
+  customPropSvg?: string,
+  centerX = 540
 ) {
   if (prop === 'none') return;
 
@@ -966,13 +967,263 @@ function drawSceneProp(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else if (prop === 'stone_well') {
-    const cx = 540;
-    const cy = 1020;
-    ctx.fillStyle = '#9CA3AF';
-    drawRoundedRect(ctx, cx - 95, cy - 25, 190, 95, 12);
+  } else if (prop === 'stone_well' || prop === 'well_goby_fish') {
+    const cx = centerX;
+    const cy = 1045;
+    const hasFish = prop === 'well_goby_fish';
+
+    // Ground shadow & mossy grass base
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 78, 138, 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wooden well arch / bucket pulley posts behind the rim
+    ctx.fillStyle = '#78350F';
+    drawRoundedRect(ctx, cx - 104, cy - 175, 16, 155, 6);
     ctx.fill();
     ctx.stroke();
+    drawRoundedRect(ctx, cx + 88, cy - 175, 16, 155, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Crossbar & hanging rope
+    ctx.fillStyle = '#92400E';
+    drawRoundedRect(ctx, cx - 116, cy - 188, 232, 18, 7);
+    ctx.fill();
+    ctx.stroke();
+    // Little tiled eaves above crossbar
+    ctx.fillStyle = '#9A3412';
+    ctx.beginPath();
+    ctx.moveTo(cx - 134, cy - 184);
+    ctx.lineTo(cx, cy - 232);
+    ctx.lineTo(cx + 134, cy - 184);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Rope coil on crossbar
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 4;
+    for (let rx = -14; rx <= 14; rx += 7) {
+      ctx.beginPath();
+      ctx.moveTo(cx + rx, cy - 190);
+      ctx.lineTo(cx + rx, cy - 168);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx + 35, cy - 170);
+    ctx.lineTo(cx + 35, cy - 102);
+    ctx.stroke();
+    ctx.strokeStyle = '#1E1B18';
+    ctx.lineWidth = 4.5;
+
+    // Stone/brick cylindrical well body
+    const wallGrad = ctx.createLinearGradient(cx - 115, cy - 40, cx + 115, cy + 70);
+    wallGrad.addColorStop(0, '#9CA3AF');
+    wallGrad.addColorStop(0.55, '#B8BDC7');
+    wallGrad.addColorStop(1, '#6B7280');
+    ctx.fillStyle = wallGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 112, cy - 45);
+    ctx.lineTo(cx - 118, cy + 55);
+    ctx.quadraticCurveTo(cx, cy + 92, cx + 118, cy + 55);
+    ctx.lineTo(cx + 112, cy - 45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Brick/stone mortar lines & moss patches on the well body
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30, 27, 24, 0.45)';
+    ctx.lineWidth = 2.5;
+    for (const rowY of [cy - 10, cy + 20, cy + 48]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 110, rowY);
+      ctx.quadraticCurveTo(cx, rowY + 24, cx + 110, rowY);
+      ctx.stroke();
+    }
+    for (const [vx, vy] of [
+      [-65, cy - 42],
+      [0, cy - 35],
+      [62, cy - 42],
+      [-32, cy - 5],
+      [35, cy - 5],
+      [-70, cy + 25],
+      [4, cy + 28],
+      [68, cy + 25],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + vx, vy);
+      ctx.lineTo(cx + vx, vy + 28);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Moss accents around base & rim
+    ctx.fillStyle = '#4D7C0F';
+    for (const [mx, my, mr] of [
+      [-92, cy + 58, 16],
+      [-68, cy + 68, 13],
+      [78, cy + 64, 15],
+      [98, cy + 54, 12],
+      [-86, cy - 34, 10],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(cx + mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Well top stone rim (perspective ring)
+    ctx.fillStyle = '#D1D5DB';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 48, 118, 40, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Deep water inside well opening
+    const waterGrad = ctx.createRadialGradient(cx, cy - 50, 12, cx, cy - 48, 95);
+    waterGrad.addColorStop(0, '#38BDF8');
+    waterGrad.addColorStop(0.55, '#0284C7');
+    waterGrad.addColorStop(1, '#0C4A6E');
+    ctx.fillStyle = waterGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 48, 96, 28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Animated concentric water ripples
+    ctx.save();
+    for (let r = 0; r < 2; r++) {
+      const phase = (t * 0.9 + r * 0.5) % 1;
+      ctx.strokeStyle = `rgba(224, 242, 254, ${(1 - phase) * 0.85})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - 48, 20 + phase * 65, 6 + phase * 18, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Wooden water bucket resting on the left rim/ground
+    ctx.fillStyle = '#B45309';
+    drawRoundedRect(ctx, cx - 154, cy + 28, 42, 46, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 154, cy + 44);
+    ctx.lineTo(cx - 112, cy + 44);
+    ctx.stroke();
+    ctx.strokeStyle = '#1E1B18';
+    ctx.lineWidth = 4.5;
+
+    if (hasFish) {
+      // Lively Cá Bống (striped golden-orange goby fish) jumping/bobbing in the well!
+      const jumpCycle = Math.sin(t * 3.4);
+      const fishY = cy - 78 - Math.max(-6, jumpCycle * 46);
+      const fishX = cx + Math.sin(t * 2.1) * 14;
+      const fishTilt = Math.cos(t * 3.4) * 0.24 - 0.18;
+
+      // Water splash droplets & bubbles around fish
+      ctx.save();
+      ctx.fillStyle = '#E0F2FE';
+      ctx.strokeStyle = '#0284C7';
+      ctx.lineWidth = 2;
+      for (let b = 0; b < 5; b++) {
+        const angle = -Math.PI * (0.15 + b * 0.18);
+        const dist = 26 + ((t * 45 + b * 17) % 34);
+        const bx = cx + Math.cos(angle) * dist;
+        const by = cy - 52 + Math.sin(angle) * dist * 0.8;
+        ctx.beginPath();
+        ctx.arc(bx, by, 4 + (b % 2) * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(fishX, fishY);
+      ctx.rotate(fishTilt);
+
+      // Tail fin (swishing)
+      const tailFlick = Math.sin(t * 14) * 6;
+      ctx.fillStyle = '#F97316';
+      ctx.beginPath();
+      ctx.moveTo(32, 0);
+      ctx.quadraticCurveTo(56, -24 + tailFlick, 64, -18 + tailFlick);
+      ctx.quadraticCurveTo(50, 0, 64, 18 + tailFlick);
+      ctx.quadraticCurveTo(56, 24 + tailFlick, 32, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Top dorsal fin
+      ctx.fillStyle = '#FB923C';
+      ctx.beginPath();
+      ctx.moveTo(-14, -22);
+      ctx.quadraticCurveTo(4, -42, 22, -16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Chubby golden-orange goby body
+      const fishGrad = ctx.createLinearGradient(-44, -24, 34, 24);
+      fishGrad.addColorStop(0, '#FDBA74');
+      fishGrad.addColorStop(0.5, '#F59E0B');
+      fishGrad.addColorStop(1, '#EA580C');
+      ctx.fillStyle = fishGrad;
+      ctx.beginPath();
+      ctx.ellipse(-4, 0, 42, 24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Belly shimmer
+      ctx.fillStyle = '#FEF3C7';
+      ctx.beginPath();
+      ctx.ellipse(-6, 11, 28, 10, 0, 0, Math.PI);
+      ctx.fill();
+
+      // Cute goby stripes
+      ctx.strokeStyle = '#9A3412';
+      ctx.lineWidth = 4;
+      for (const sx of [-6, 8, 21]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, -16);
+        ctx.quadraticCurveTo(sx - 4, 0, sx + 1, 14);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#1E1B18';
+      ctx.lineWidth = 4;
+
+      // Side pectoral fin
+      ctx.fillStyle = '#FDBA74';
+      ctx.beginPath();
+      ctx.ellipse(2, 8, 13, 8, 0.45 + Math.sin(t * 10) * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Big expressive eye & happy smile
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-25, -5, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(-27, -5, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-29, -7, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Happy fish lips
+      ctx.beginPath();
+      ctx.arc(-38, 4, 6, -0.3, Math.PI * 0.75);
+      ctx.stroke();
+
+      ctx.restore();
+    }
   }
 
   ctx.restore();
@@ -2249,8 +2500,6 @@ export function renderShortsFrame(
   ctx.fillStyle = groundGrad;
   ctx.fillRect(0, H * 0.55, W, H * 0.45);
 
-  drawSceneProp(ctx, seg.sceneProp, timeSec, seg.customPropSvg);
-
   const activeLine = activeLineRange?.line;
   const charIds =
     activeLine?.characterIdsOnScreen && activeLine.characterIdsOnScreen.length > 0
@@ -2262,11 +2511,19 @@ export function renderShortsFrame(
     .filter((c): c is CharacterDNA => Boolean(c))
     .slice(0, 3);
 
+  const isWellScene = seg.sceneProp === 'well_goby_fish' || seg.sceneProp === 'stone_well';
+  const propCenterX = isWellScene && visibleChars.length === 1 ? 685 : 540;
+  drawSceneProp(ctx, seg.sceneProp, timeSec, seg.customPropSvg, propCenterX);
+
   const positionsByCount: Record<number, { x: number; y: number; scale: number; flip: boolean }[]> = {
-    1: [{ x: W * 0.5, y: 1210, scale: 1.55, flip: false }],
+    1: [
+      isWellScene
+        ? { x: W * 0.31, y: 1205, scale: 1.48, flip: false }
+        : { x: W * 0.5, y: 1210, scale: 1.55, flip: false },
+    ],
     2: [
-      { x: W * 0.28, y: 1200, scale: 1.38, flip: false },
-      { x: W * 0.72, y: 1200, scale: 1.38, flip: true },
+      { x: W * 0.25, y: 1200, scale: 1.38, flip: false },
+      { x: W * 0.75, y: 1200, scale: 1.38, flip: true },
     ],
     3: [
       { x: W * 0.22, y: 1180, scale: 1.22, flip: false },
@@ -2316,13 +2573,13 @@ export function renderShortsFrame(
   ctx.stroke();
 
   ctx.fillStyle = '#DC2626';
-  drawRoundedRect(ctx, bannerX + 24, bannerY - 12, 180, 28, 8);
+  drawRoundedRect(ctx, bannerX + 24, bannerY - 12, 164, 28, 8);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('TRUYỆN CƯỜI DÂN GIAN', bannerX + 114, bannerY + 2);
+  ctx.fillText('TRUYỆN DÂN GIAN', bannerX + 106, bannerY + 2);
 
   ctx.fillStyle = '#FEF08A';
   ctx.font = '700 38px "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
@@ -2332,14 +2589,15 @@ export function renderShortsFrame(
   if (activeLine && activeLine.subtitleText) {
     ctx.save();
     const isNarrator = activeLine.speakerId === 'narrator';
-    const speakerLabel = isNarrator ? 'Người kể' : activeLine.speakerName;
+    const speakerLabel = isNarrator ? '' : activeLine.speakerName;
     const lineDur = Math.max(0.2, activeLineRange.endSec - activeLineRange.startSec);
     const lineProg = Math.max(0, Math.min(1, (timeSec - activeLineRange.startSec) / lineDur));
 
     ctx.font = '700 46px "Plus Jakarta Sans", "Noto Sans", sans-serif';
     const wrapped = wrapVietnameseText(ctx, activeLine.subtitleText, W - 180);
     const lineHeight = 60;
-    const boxH = wrapped.length * lineHeight + 68;
+    const topPad = speakerLabel ? 54 : 24;
+    const boxH = wrapped.length * lineHeight + (speakerLabel ? 68 : 44);
     const boxY = 1355 - boxH / 2;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
@@ -2349,11 +2607,13 @@ export function renderShortsFrame(
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.stroke();
 
-    ctx.fillStyle = isNarrator ? '#93C5FD' : '#FDE047';
-    ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(speakerLabel, W / 2, boxY + 16);
+    if (speakerLabel) {
+      ctx.fillStyle = '#FDE047';
+      ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(speakerLabel, W / 2, boxY + 16);
+    }
 
     const allWords = activeLine.subtitleText.trim().split(/\s+/);
     const activeWordIdx = Math.floor(lineProg * allWords.length);
@@ -2364,7 +2624,7 @@ export function renderShortsFrame(
       const rowWords = rowText.split(/\s+/);
       const totalRowWidth = ctx.measureText(rowText).width;
       let cursorX = (W - totalRowWidth) / 2;
-      const rowY = boxY + 54 + rowIdx * lineHeight;
+      const rowY = boxY + topPad + rowIdx * lineHeight;
 
       ctx.textAlign = 'left';
       rowWords.forEach((w, wIdx) => {

@@ -1,14 +1,21 @@
 # Quy Chuẩn Đồng Nhất Nhân Vật, Đạo Cụ & Mở Rộng Kho Tài Nguyên
 
-## 1. Danh Sách 5 Bối Cảnh Làng Quê Bắc Bộ (`SettingId`)
+## 1. Danh Sách 12 Bối Cảnh Đa Dạng (`SettingId`)
 
 | ID | Tên Bối Cảnh | Ứng Dụng Phù Hợp |
 | :--- | :--- | :--- |
 | `banyan_yard` | Sân đình cây đa & giếng nước | Cảnh tụ tập dân làng, thầy bói xem voi, xử kiện sân đình |
-| `country_road` | Đường làng lũy tre & đồng lúa | Cảnh gặp gỡ dọc đường (Lợn cưới áo mới), Sọ Dưa chăn bò |
+| `country_road` | Đường làng lũy tre & đồng lúa | Cảnh gặp gỡ dọc đường (Lợn cưới áo mới), đi chơi làng |
 | `thatched_house` | Nhà tranh vách đất & sân gạch | Sinh hoạt gia đình, chuyện vợ chồng, nhà thầy đồ nghèo |
 | `village_market` | Chợ quê & quán nước chè | Cảnh buôn bán (Treo biển), nói khoác ở quán nước đầu ngõ |
 | `mandarin_hall` | Nhà gỗ phú ông & phủ chúa | Cảnh hầu quan, phủ chúa Trịnh (Trạng Quỳnh lấy mèo), nhà phú ông |
+| `garden_well` | Vườn nhà & bờ giếng rêu phong | Cảnh sau vườn nhà, Tấm nuôi cá bống dưới giếng |
+| `rice_paddy` | Cánh đồng lúa & bờ đê | Cảnh chăn trâu, Sọ Dưa chăn bò thổi sáo, đi cày |
+| `river_dock` | Bến sông, cầu tre & con đò | Cảnh qua đò, bắt cá tép, bến nước, nhìn ra biển |
+| `bamboo_forest` | Rừng trúc & núi đá thâm u | Cảnh đốn củi, gặp thú rừng, Cây Tre Trăm Đốt |
+| `royal_palace` | Hoàng cung & điện rồng | Cảnh triều đình, gặp vua, thử hài, vinh quy |
+| `heaven_clouds` | Thiên đình & mây trời | Cảnh Cóc kiện trời, Ngọc Hoàng, Ông Bụt / Cô Tiên giáng trần |
+| `village_festival` | Hội làng & trống hội | Cảnh cờ ngũ sắc, lễ hội đầu xuân, đông vui náo nhiệt |
 
 ## 2. Hình Thái Nhân Vật (`CharacterForm`) & Phân Biệt Giới Tính / Độ Tuổi
 
@@ -30,5 +37,5 @@
 - **`hatStyle`**: `khan_xep` | `non_la` | `mu_canh_chuon` | `khan_mo_qua` | `none`
 - **`beardStyle`**: `none` | `goatee` | `long_elder` | `mustache`
 - **`prop` (cầm tay)**: `none` | `bamboo_cane` | `paper_fan` | `scroll` | `water_pipe` | `coin_pouch` | `paint_brush` | `carrying_pole`
-- **`sceneProp` (sân khấu)**: `none` | `elephant` | `pig` | `rooster` | `cat` | `coconut_shell` | `royal_feast` | `bamboo_flute` | `magic_carambola` | `ox_cart` | `painting_scroll` | `wooden_sign` | `tea_set` | `gold_bowl` | `stone_well` | `custom_svg`
+- **`sceneProp` (sân khấu)**: `none` | `elephant` | `pig` | `rooster` | `cat` | `coconut_shell` | `royal_feast` | `bamboo_flute` | `magic_carambola` | `ox_cart` | `painting_scroll` | `wooden_sign` | `tea_set` | `gold_bowl` | `stone_well` | `well_goby_fish` | `custom_svg`
 - **`cameraMotion`**: `zoom-in` | `pan-left` | `pan-right` | `static-shake`

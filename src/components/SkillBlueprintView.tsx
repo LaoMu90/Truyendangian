@@ -12,7 +12,7 @@ export function YouTubePublishView({ project }: { project: StoryProject | null }
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
         <h3 className="text-base font-bold text-slate-900 font-display">Chưa có thông tin đăng tải</h3>
         <p className="mt-2 text-sm text-slate-500">
-          Hãy tạo một truyện cười dân gian để nhận tiêu đề, mô tả, hashtag và câu ghim bình luận tối ưu cho YouTube Shorts.
+          Hãy tạo một truyện dân gian để nhận tiêu đề, mô tả, hashtag và câu ghim bình luận tối ưu cho YouTube Shorts.
         </p>
       </div>
     );

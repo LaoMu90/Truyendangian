@@ -39,7 +39,7 @@ export function StoryInputPanel({
     <aside className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
       <div>
         <h2 className="text-base font-bold text-slate-900 font-display">
-          01. Nhập Truyện Cười Dân Gian
+          01. Nhập Truyện Dân Gian
         </h2>
         <p className="mt-1 text-xs text-slate-500 leading-relaxed">
           Chỉ cần gõ tên truyện hoặc dán nội dung. Hệ thống tự dựng nhân vật, bối cảnh Bắc Bộ, lồng tiếng và phụ đề.
@@ -55,7 +55,7 @@ export function StoryInputPanel({
           rows={5}
           value={titleOrText}
           onChange={(e) => onTitleOrTextChange(e.target.value)}
-          placeholder="Ví dụ: Thầy bói xem voi&#10;Hoặc dán toàn bộ câu chuyện cười bạn muốn chuyển thể..."
+          placeholder="Ví dụ: Tấm Cám - Nuôi cá bống&#10;Hoặc dán toàn bộ câu chuyện dân gian bạn muốn chuyển thể..."
           className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#C81E1E] focus:outline-none transition-colors resize-y"
         />
       </div>

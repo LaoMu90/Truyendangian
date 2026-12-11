@@ -2,12 +2,12 @@
 name: vietnamese-folk-comedy-shorts
 description: >
   Skill sản xuất trọn gói video hoạt hình YouTube Shorts (9:16, 1080x1920) từ
-  tiêu đề hoặc nội dung truyện cười dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
-  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc, tự động mở rộng kho nhân vật/đạo cụ
+  tiêu đề hoặc nội dung truyện dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
+  12 bối cảnh phù hợp hoàn cảnh truyện, lồng tiếng giọng miền Bắc, tự động mở rộng kho nhân vật/đạo cụ
   khi phát hiện nhân vật mới và xuất phụ đề tự động.
 ---
 
-# Vietnamese Folk Comedy YouTube Shorts Production Skill
+# Vietnamese Folk Tales YouTube Shorts Production Skill
 
 Skill này biến đầu vào cực ngắn (**chỉ tên truyện** hoặc **đoạn truyện thô**) thành một gói sản xuất video hoạt hình dọc **9:16 (1080×1920)** hoàn chỉnh sẵn sàng đăng lên YouTube Shorts.
 
@@ -21,8 +21,8 @@ Skill này biến đầu vào cực ngắn (**chỉ tên truyện** hoặc **đo
    - Sử dụng khẩu khí, từ đệm và cách xưng hô đặc trưng đồng bằng Bắc Bộ.
 3. **Đồng nhất nhân vật, bối cảnh & Tự mở rộng kho tài nguyên**:
    - Đọc kỹ [`references/character_and_setting_schema.md`](references/character_and_setting_schema.md).
-   - Chọn hình thái nhân vật (`characterForm`) phù hợp từ kho có sẵn (`human`, `coconut_shell` cho Sọ Dưa, `animal_cat` cho Mèo Trạng Quỳnh, `animal_dog`, `animal_frog`).
-   - **Quy tắc tự tạo bổ sung**: Nếu truyện xuất hiện nhân vật hoặc đạo cụ **chưa có trong kho tài nguyên** (ví dụ: Ông Bụt, Con Cọp, Cá Bống, Cây Tre trăm đốt...), chuyển sang `custom_svg`, tự động sinh vector 2D nét mực dân gian (`#1E1B18`) đồng nhất phong cách và lưu vào kho tài nguyên để tái sử dụng.
+   - Chọn hình thái nhân vật (`characterForm`) phù hợp từ kho có sẵn (`human`, `ong_but`, `co_tien`, `coconut_shell` cho Sọ Dưa, `animal_cat` cho Mèo Trạng Quỳnh, `animal_dog`, `animal_frog`) và đạo cụ phù hợp (như `well_goby_fish` cho cảnh Tấm nuôi cá bống dưới giếng).
+   - **Quy tắc tự tạo bổ sung**: Nếu truyện xuất hiện nhân vật hoặc đạo cụ **chưa có trong kho tài nguyên** (ví dụ: Con Cọp, Chim Thần, Cây Tre trăm đốt...), chuyển sang `custom_svg`, tự động sinh vector 2D nét mực dân gian (`#1E1B18`) đồng nhất phong cách và lưu vào kho tài nguyên để tái sử dụng.
 
 ---
 
@@ -37,11 +37,11 @@ Tùy độ dài truyện gốc, chọn thời lượng mục tiêu (35s nhanh g�
 5. **Chốt hạ**: Cú twist gây cười cuối truyện kèm lời bình hóm hỉnh của Người kể chuyện.
 
 ### Bước 2 — Khóa Character Bible & Phân Vai Giọng Đọc
-- Tối đa 1–4 nhân vật chính + 1 `narrator` (Người kể chuyện).
+- Tối đa 1–4 nhân vật chính + 1 `narrator` (lời dẫn truyện trực tiếp, tuyệt đối không viết hay đọc chữ "Người kể chuyện").
 - Phân giọng đọc cố định cho từng nhân vật (`Charon`, `Puck`, `Fenrir`, `Kore`, `Zephyr`) để người xem nhận diện ngay khi đối thoại.
 - Tách riêng 2 trường cho mỗi câu thoại:
-  - `text`: Lời đọc cho AI TTS (cho phép nhịp cảm xúc như `<laugh>` hoặc `<breath>`).
-  - `subtitleText`: Phụ đề sạch hiển thị trên video (≤ 12 từ mỗi câu, không chứa thẻ XML).
+  - `text`: Lời đọc cho AI TTS (cho phép nhịp cảm xúc như `<laugh>` hoặc `<breath>`, không chứa nhãn vai).
+  - `subtitleText`: Phụ đề sạch hiển thị trên video (≤ 12 từ mỗi câu, không chứa thẻ XML hay chữ "Người kể").
 
 ### Bước 3 — Lồng Tiếng Giọng Miền Bắc & Đồng Bộ Phụ Đề
 - Thiết lập chỉ dẫn phong cách TTS:
