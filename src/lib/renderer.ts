@@ -2504,12 +2504,12 @@ export function renderShortsFrame(
   const charIds =
     activeLine?.characterIdsOnScreen && activeLine.characterIdsOnScreen.length > 0
       ? activeLine.characterIdsOnScreen
-      : project.characters.slice(0, 2).map((c) => c.id);
+      : project.characters.slice(0, 5).map((c) => c.id);
 
   const visibleChars = charIds
     .map((id) => project.characters.find((c) => c.id === id))
     .filter((c): c is CharacterDNA => Boolean(c))
-    .slice(0, 3);
+    .slice(0, 6);
 
   const isWellScene = seg.sceneProp === 'well_goby_fish' || seg.sceneProp === 'stone_well';
   const propCenterX = isWellScene && visibleChars.length === 1 ? 685 : 540;
@@ -2530,11 +2530,35 @@ export function renderShortsFrame(
       { x: W * 0.5, y: 1225, scale: 1.3, flip: false },
       { x: W * 0.78, y: 1180, scale: 1.22, flip: true },
     ],
+    4: [
+      { x: W * 0.2, y: 1112, scale: 0.98, flip: false },
+      { x: W * 0.8, y: 1112, scale: 0.98, flip: true },
+      { x: W * 0.36, y: 1242, scale: 1.08, flip: false },
+      { x: W * 0.64, y: 1242, scale: 1.08, flip: true },
+    ],
+    5: [
+      { x: W * 0.18, y: 1106, scale: 0.92, flip: false },
+      { x: W * 0.5, y: 1098, scale: 0.92, flip: false },
+      { x: W * 0.82, y: 1106, scale: 0.92, flip: true },
+      { x: W * 0.33, y: 1244, scale: 1.04, flip: false },
+      { x: W * 0.67, y: 1244, scale: 1.04, flip: true },
+    ],
+    6: [
+      { x: W * 0.18, y: 1100, scale: 0.88, flip: false },
+      { x: W * 0.5, y: 1094, scale: 0.88, flip: false },
+      { x: W * 0.82, y: 1100, scale: 0.88, flip: true },
+      { x: W * 0.23, y: 1244, scale: 0.98, flip: false },
+      { x: W * 0.5, y: 1252, scale: 0.98, flip: false },
+      { x: W * 0.77, y: 1244, scale: 0.98, flip: true },
+    ],
   };
 
   const slots = positionsByCount[visibleChars.length] || positionsByCount[1];
-  visibleChars.forEach((char, idx) => {
-    const slot = slots[idx];
+  const drawQueue = visibleChars
+    .map((char, idx) => ({ char, idx, slot: slots[idx] }))
+    .sort((a, b) => a.slot.y - b.slot.y);
+
+  drawQueue.forEach(({ char, idx, slot }) => {
     const isThisSpeaker = activeLine?.speakerId === char.id;
     const isNarratingWithPresence = activeLine?.speakerId === 'narrator' && idx === 0;
     drawFolkCharacter(ctx, char, slot.x, slot.y, slot.scale, timeSec, {

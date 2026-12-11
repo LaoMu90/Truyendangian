@@ -377,6 +377,11 @@ NHIỆM VỤ BẮT BUỘC:
      * "village_festival": Hội làng, cờ ngũ sắc, trống hội ngày xuân (hợp cảnh lễ hội, rước kiệu, trẩy hội)
    - Chọn đạo cụ sân khấu ("sceneProp") từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola", "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", "well_goby_fish", hoặc "custom_svg" (nếu cần vật thể đặc biệt chưa có trong kho thì điền "customPropName" và "customPropDescription").
      * LƯU Ý ĐẶC BIỆT: Cảnh Tấm nuôi/gọi cá bống bên giếng nước PHẢI dùng "well_goby_fish" (vẽ giếng đá rêu phong sống động cùng chú cá bống tung tăng) kết hợp bối cảnh "garden_well"! Cảnh giếng nước không có cá dùng "stone_well".
+   - Đếm ĐÚNG SỐ LƯỢNG NHÂN VẬT của truyện (tối đa 6 nhân vật chính):
+     * Nếu tên hoặc nội dung truyện có nhóm nhân vật cụ thể (ví dụ "Thầy bói xem voi" có 5 ông thầy bói: Thầy sờ vòi, Thầy sờ ngà, Thầy sờ tai, Thầy sờ chân, Thầy sờ đuôi; "Tấm Cám" có Tấm, Cám, Dì Ghẻ, Ông Bụt, Hoàng Tử...), BẮT BUỘC tạo đủ số lượng nhân vật đó trong "characters", KHÔNG được gộp bớt hay bỏ sót!
+   - PHÂN TÍCH SỐ LƯỢNG NHÂN VẬT TRÊN MỖI BỐI CẢNH / KHUNG HÌNH ("characterIdsOnScreen", hỗ trợ 1–5 nhân vật):
+     * Cảnh tụ họp mở màn hoặc cảnh cao trào hội tụ: đưa ĐỦ nhóm nhân vật liên quan (tối đa 5 nhân vật trên cùng khung hình, hệ thống sẽ tự xếp 2 hàng so le rõ mặt).
+     * Cảnh đối đáp tay đôi, độc thoại hoặc hành động cận cảnh (như Tấm gọi cá bống một mình, hay 2 thầy tranh cãi từng phần): chỉ đưa 1–2 nhân vật đang trực tiếp tương tác lên khung hình cho bố cục thoáng, dễ nhìn.
 4. PHỤ ĐỀ & LỜI THOẠI:
    - Mỗi phân đoạn (segment) gồm ${durationPlan.linesPerSeg} (lines).
    - "text": lời đọc tự nhiên cho AI lồng tiếng (có thể thêm "<laugh>" ở câu cười nếu hợp lý).
@@ -494,7 +499,7 @@ NHIỆM VỤ BẮT BUỘC:
                           characterIdsOnScreen: {
                             type: Type.ARRAY,
                             items: { type: Type.STRING },
-                            description: '1-3 ID nhân vật xuất hiện trên khung hình phân đoạn này',
+                            description: '1-5 ID nhân vật xuất hiện phù hợp bối cảnh (cảnh tụ họp/hỗn chiến đưa đủ nhóm nhân vật, cảnh đối đáp riêng đưa 1-2 nhân vật)',
                           },
                         },
                         required: [
@@ -765,7 +770,7 @@ NHIỆM VỤ BẮT BUỘC:
                 characterIdsOnScreen:
                   Array.isArray(l.characterIdsOnScreen) && l.characterIdsOnScreen.length > 0
                     ? l.characterIdsOnScreen.filter((cid: string) => charIds.includes(cid))
-                    : charIds.slice(0, 2),
+                    : charIds.slice(0, 5),
               };
             }),
           };

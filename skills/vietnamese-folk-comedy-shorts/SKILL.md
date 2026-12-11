@@ -37,7 +37,8 @@ Tùy độ dài truyện gốc, chọn thời lượng mục tiêu (35s nhanh g�
 5. **Chốt hạ**: Cú twist gây cười cuối truyện kèm lời bình hóm hỉnh của Người kể chuyện.
 
 ### Bước 2 — Khóa Character Bible & Phân Vai Giọng Đọc
-- Tối đa 1–4 nhân vật chính + 1 `narrator` (lời dẫn truyện trực tiếp, tuyệt đối không viết hay đọc chữ "Người kể chuyện").
+- Tạo đầy đủ dàn nhân vật theo đúng cốt truyện (tối đa 1–6 nhân vật chính + 1 `narrator` dẫn truyện trực tiếp; ví dụ truyện *Thầy bói xem voi* bắt buộc tạo đủ 5 ông thầy bói, không gộp bớt).
+- Bố cục khung hình linh hoạt 1–5 nhân vật/cảnh: cảnh tụ họp hoặc cao trào đưa đủ cả nhóm nhân vật (tự động xếp 2 hàng so le); cảnh đối đáp chi tiết chỉ đưa 1–2 nhân vật đang tương tác để hình to rõ.
 - Phân giọng đọc cố định cho từng nhân vật (`Charon`, `Puck`, `Fenrir`, `Kore`, `Zephyr`) để người xem nhận diện ngay khi đối thoại.
 - Tách riêng 2 trường cho mỗi câu thoại:
   - `text`: Lời đọc cho AI TTS (cho phép nhịp cảm xúc như `<laugh>` hoặc `<breath>`, không chứa nhãn vai).

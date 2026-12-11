@@ -261,7 +261,7 @@ description: >
 
 ## 2. Bước 1 — Xây Dựng Character Bible & Storyboard
 1. Nhận đầu vào: Chỉ cần **Tên truyện** hoặc **Nội dung truyện thô**.
-2. Kiểm tra kho nhân vật/đạo cụ: Dùng mẫu có sẵn (Ông Bụt, Cô Tiên, Sọ Dưa, Mèo Trạng Quỳnh, Trạng Nguyên, Cô Tấm, Cậu bé/Cô bé, Phú Ông, Thầy Bói...) hoặc tự động tạo SVG nhân vật/đạo cụ mới nếu chưa có.
+2. Kiểm tra kho nhân vật/đạo cụ: Tạo đủ số nhân vật theo đúng cốt truyện (tối đa 6 nhân vật chính, ví dụ 5 ông thầy bói phải đủ 5 người), dùng mẫu có sẵn (Ông Bụt, Cô Tiên, Sọ Dưa, Mèo Trạng Quỳnh, Trạng Nguyên, Cô Tấm, Cậu bé/Cô bé, Phú Ông, Thầy Bói...) hoặc tự động tạo SVG nhân vật/đạo cụ mới nếu chưa có. Phân bổ 1–5 nhân vật/cảnh hợp lý (cảnh tụ họp đưa đủ nhóm, cảnh đối thoại riêng đưa 1–2 người).
 3. Thay đổi linh hoạt **12 bối cảnh** theo từng tình huống truyện (*Sân đình cây đa, Đường làng lũy tre, Nhà tranh sân gạch, Chợ quê quán nước, Nhà gỗ phú ông, Vườn nhà & Bờ giếng, Cánh đồng lúa & Bờ đê, Bến sông & Con đò, Rừng trúc & Núi đá, Hoàng cung & Điện rồng, Thiên đình & Mây trời, Hội làng & Trống hội*).
 4. Chia 4–15 nhịp theo thời lượng mục tiêu (25s–180s): **Hook (0–4s) -> Mở đầu -> Leo thang (nhiều hồi với truyện dài) -> Cao trào -> Chốt hạ**.
 

@@ -113,7 +113,7 @@ export function CharacterBibleView({
           <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
             <h3 className="text-base font-bold text-slate-900 font-display">Chưa có hồ sơ nhân vật</h3>
             <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
-              Hãy nhập tên truyện cười dân gian ở cột bên trái để AI tự động thiết kế dàn nhân vật đồng nhất.
+              Hãy nhập tên truyện dân gian ở cột bên trái để AI tự động thiết kế dàn nhân vật đồng nhất.
             </p>
           </div>
         ) : (
