@@ -1,14 +1,16 @@
-import { Loader2, Mic, PlayCircle, Wand2 } from 'lucide-react';
-import { STORY_PRESETS, VOICE_PRESETS } from '../lib/presets';
-import type { VoiceName } from '../types/studio';
+import { Clock, Loader2, Mic, PlayCircle, Wand2 } from 'lucide-react';
+import { SHORTS_DURATION_PRESETS, STORY_PRESETS, VOICE_PRESETS } from '../lib/presets';
+import type { PacingMode, VoiceName } from '../types/studio';
 
 interface StoryInputPanelProps {
   titleOrText: string;
   onTitleOrTextChange: (val: string) => void;
   narratorVoice: VoiceName;
   onNarratorVoiceChange: (voice: VoiceName) => void;
-  pacingMode: 'fast_shorts' | 'classic_folk';
-  onPacingModeChange: (mode: 'fast_shorts' | 'classic_folk') => void;
+  pacingMode: PacingMode;
+  targetDurationSec: number;
+  onSelectDurationPreset: (mode: PacingMode, durationSec: number) => void;
+  onTargetDurationChange: (durationSec: number) => void;
   isGeneratingStory: boolean;
   isGeneratingAudio: boolean;
   onProduceFull: () => void;
@@ -22,7 +24,9 @@ export function StoryInputPanel({
   narratorVoice,
   onNarratorVoiceChange,
   pacingMode,
-  onPacingModeChange,
+  targetDurationSec,
+  onSelectDurationPreset,
+  onTargetDurationChange,
   isGeneratingStory,
   isGeneratingAudio,
   onProduceFull,
@@ -100,31 +104,70 @@ export function StoryInputPanel({
           </select>
         </div>
 
-        <div>
-          <span className="block text-xs font-semibold text-slate-700 mb-1.5">Nhịp dựng YouTube Shorts</span>
-          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => onPacingModeChange('fast_shorts')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                pacingMode === 'fast_shorts'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="shorts-duration-range"
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
             >
-              Nhịp nhanh 35s
-            </button>
-            <button
-              type="button"
-              onClick={() => onPacingModeChange('classic_folk')}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                pacingMode === 'classic_folk'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Kể chi tiết 50s
-            </button>
+              <Clock className="w-3.5 h-3.5 text-slate-500" />
+              Thời lượng &amp; Nhịp dựng Shorts
+            </label>
+            <span className="text-xs font-bold text-[#C81E1E] tabular-nums">
+              {targetDurationSec}s
+            </span>
+          </div>
+
+          <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 rounded-lg">
+            {SHORTS_DURATION_PRESETS.map((preset) => {
+              const active =
+                targetDurationSec === preset.durationSec ||
+                (pacingMode === preset.id &&
+                  SHORTS_DURATION_PRESETS.every((p) => p.durationSec !== targetDurationSec));
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onSelectDurationPreset(preset.id, preset.durationSec)}
+                  title={`${preset.title} (${preset.segmentsHint}): ${preset.description}`}
+                  className={`px-1.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap tabular-nums ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {preset.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1 pt-0.5">
+            <input
+              id="shorts-duration-range"
+              type="range"
+              min={25}
+              max={180}
+              step={5}
+              value={targetDurationSec}
+              onChange={(e) => onTargetDurationChange(Number(e.target.value))}
+              className="w-full accent-[#C81E1E] cursor-pointer"
+            />
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <span>25s (Ngắn)</span>
+              <span>
+                {targetDurationSec <= 42
+                  ? '4–5 cảnh · Nhịp nhanh gọn'
+                  : targetDurationSec <= 65
+                  ? '5–7 cảnh · Chuẩn Shorts'
+                  : targetDurationSec <= 100
+                  ? '7–10 cảnh · Truyện nhiều thoại'
+                  : targetDurationSec <= 140
+                  ? '9–12 cảnh · Truyện dài đầy đủ'
+                  : '12–15 cảnh · Tối đa 3 phút Shorts'}
+              </span>
+              <span>180s (3p)</span>
+            </div>
           </div>
         </div>
       </div>

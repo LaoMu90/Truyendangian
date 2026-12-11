@@ -1,4 +1,11 @@
-import type { SettingId, StoryPreset, StoryProject } from '../types/studio';
+import type {
+  CharacterForm,
+  PacingMode,
+  ScenePropId,
+  SettingId,
+  StoryPreset,
+  StoryProject,
+} from '../types/studio';
 
 export const SETTING_ASSETS: Record<
   SettingId,
@@ -31,6 +38,39 @@ export const SETTING_ASSETS: Record<
   },
 };
 
+export const CHARACTER_FORM_CATALOG: Record<
+  CharacterForm,
+  { label: string; description: string }
+> = {
+  human: { label: 'Nhân vật người dân gian', description: 'Đa dạng nam/nữ, trẻ em (cậu bé/cô bé), người lớn, cụ già' },
+  ong_but: { label: 'Ông Bụt (Cưỡi mây, phất trần)', description: 'Râu tóc bạc phơ, hào quang ấm áp, áo đạo bào và cây phất trần' },
+  co_tien: { label: 'Cô Tiên (Bay lụa, hoa sen)', description: 'Tóc tiên cài trâm hoa, dải lụa đào thướt tha và đũa/sen phép' },
+  coconut_shell: { label: 'Sọ Dưa (Quả dừa biết nói)', description: 'Nhân vật hình sọ dừa tròn trĩnh biết lăn và nói cười' },
+  animal_cat: { label: 'Con Mèo (Mèo Trạng Quỳnh)', description: 'Mèo tam thể / mèo mướp lanh lợi cho truyện Trạng' },
+  animal_dog: { label: 'Con Chó vàng làng quê', description: 'Chú chó mực / chó vàng đứng bằng hai chân hoặc ngồi' },
+  animal_frog: { label: 'Cóc / Ếch dân gian', description: 'Nhân vật Cóc cậu ông Trời đội mũ hoặc cầm gậy' },
+  custom_svg: { label: 'Nhân vật tự tạo (AI Vector)', description: 'Tự động vẽ thêm khi truyện có nhân vật chưa có trong kho' },
+};
+
+export const SCENE_PROP_CATALOG: Record<ScenePropId, string> = {
+  none: 'Không có',
+  elephant: 'Con voi',
+  pig: 'Con lợn',
+  rooster: 'Con gà trống',
+  cat: 'Con mèo',
+  coconut_shell: 'Gáo dừa / Quả dừa',
+  royal_feast: 'Mâm cỗ / Bát chả',
+  bamboo_flute: 'Ống sáo trúc',
+  magic_carambola: 'Cây khế / Túi ba gang',
+  ox_cart: 'Con trâu cày',
+  painting_scroll: 'Cuộn tranh vẽ',
+  wooden_sign: 'Biển gỗ bán cá',
+  tea_set: 'Bộ ấm chén nước chè',
+  gold_bowl: 'Bát vàng',
+  stone_well: 'Giếng đá',
+  custom_svg: 'Đạo cụ tự tạo (AI)',
+};
+
 export const STORY_PRESETS: StoryPreset[] = [
   {
     id: 'thay-boi-xem-voi',
@@ -38,6 +78,20 @@ export const STORY_PRESETS: StoryPreset[] = [
     era: 'Dân gian Bắc Bộ',
     summary: 'Năm ông thầy bói mù mỗi ông sờ một bộ phận con voi rồi cãi nhau to.',
     content: 'Thầy bói xem voi',
+  },
+  {
+    id: 'so-dua',
+    title: 'Sọ Dưa đi chăn bò',
+    era: 'Cổ tích hài hước',
+    summary: 'Chàng Sọ Dưa tròn lăn lóc thổi sáo chăn bò khiến cô út nhà phú ông đem lòng thương.',
+    content: 'Sọ Dưa đi chăn bò',
+  },
+  {
+    id: 'trang-quynh-nuoi-meo',
+    title: 'Trạng Quỳnh lấy mèo của chúa',
+    era: 'Truyện Trạng Quỳnh',
+    summary: 'Trạng Quỳnh dạy mèo ăn cơm hẩm để trêu chọc thói xa hoa nơi phủ chúa.',
+    content: 'Trạng Quỳnh lấy mèo của chúa',
   },
   {
     id: 'lon-cuoi-ao-moi',
@@ -54,25 +108,11 @@ export const STORY_PRESETS: StoryPreset[] = [
     content: 'Treo biển',
   },
   {
-    id: 'tam-dai-con-ga',
-    title: 'Tam đại con gà',
-    era: 'Truyện cười học trò',
-    summary: 'Thầy đồ dốt dạy học trò chữ "kê" thành "con dủ dỉ".',
-    content: 'Tam đại con gà',
-  },
-  {
-    id: 'noi-doi-gap-nhau',
-    title: 'Nói dối gặp nhau',
-    era: 'Truyện cười dân gian',
-    summary: 'Hai anh hay nói khoác gặp nhau ở quán nước đầu làng, đấu khẩu xem ai phét lác tài hơn.',
-    content: 'Nói dối gặp nhau',
-  },
-  {
-    id: 'chet-vi-an-tham',
-    title: 'Nhưng nó phải bằng hai mày',
-    era: 'Truyện Trạng / Lý trưởng',
-    summary: 'Thầy Lý xử kiện vụ Cải và Ngô với đòn cân nặng nhẹ cực hài.',
-    content: 'Nhưng nó phải bằng hai mày',
+    id: 'coc-kien-troi',
+    title: 'Cóc kiện trời',
+    era: 'Dân gian Bắc Bộ',
+    summary: 'Cậu Cóc dũng cảm dẫn Cua, Gấu, Cọp lên thiên đình đòi mưa cho dân làng.',
+    content: 'Cóc kiện trời',
   },
 ];
 
@@ -84,12 +124,64 @@ export const VOICE_PRESETS = [
   { id: 'Zephyr', label: 'Bà Hàng Xóm (Tươi vui, lanh lợi)' },
 ] as const;
 
+export interface ShortsDurationPreset {
+  id: PacingMode;
+  durationSec: number;
+  shortLabel: string;
+  title: string;
+  segmentsHint: string;
+  description: string;
+}
+
+export const SHORTS_DURATION_PRESETS: ShortsDurationPreset[] = [
+  {
+    id: 'fast_shorts',
+    durationSec: 35,
+    shortLabel: '35s',
+    title: 'Nhanh gọn',
+    segmentsHint: '4–5 cảnh',
+    description: 'Nhịp dồn dập cho truyện ngắn 1 cú twist.',
+  },
+  {
+    id: 'classic_folk',
+    durationSec: 55,
+    shortLabel: '55s',
+    title: 'Chuẩn Shorts',
+    segmentsHint: '5–7 cảnh',
+    description: 'Cân đối lời kể và đối đáp dân gian.',
+  },
+  {
+    id: 'extended_shorts',
+    durationSec: 90,
+    shortLabel: '90s',
+    title: 'Truyện vừa',
+    segmentsHint: '7–10 cảnh',
+    description: 'Phù hợp truyện nhiều lời thoại tung hứng.',
+  },
+  {
+    id: 'long_story',
+    durationSec: 120,
+    shortLabel: '120s',
+    title: 'Truyện dài',
+    segmentsHint: '9–12 cảnh',
+    description: 'Giữ trọn tình tiết truyện cổ tích, Trạng Quỳnh.',
+  },
+  {
+    id: 'full_3min',
+    durationSec: 180,
+    shortLabel: '180s',
+    title: 'Tối đa 3p',
+    segmentsHint: '12–15 cảnh',
+    description: 'Chuyển thể đầy đủ truyện dài chuẩn Shorts 3 phút.',
+  },
+];
+
 export function generateSkillMarkdown(project?: StoryProject | null): string {
   const customSection = project
     ? `\n## Hồ Sơ Dự Án Đang Áp Dụng: "${project.storyTitle}"\n\n### Nhân vật đồng nhất\n${project.characters
         .map(
           (c) =>
-            `- **${c.name}** (${c.role}): Trang phục \`${c.outfitStyle}\` (${c.outfitColor}), mũ \`${c.hatStyle}\`, đạo cụ \`${c.prop}\`, câu cửa miệng "${c.northernTrait}", giọng \`${c.voiceName}\`.`
+            `- **${c.name}** (${c.role}) [${c.characterForm}${c.isAutoCreated ? ' - Tự động tạo mới' : ''}]: Trang phục \`${c.outfitStyle}\` (${c.outfitColor}), mũ \`${c.hatStyle}\`, đạo cụ \`${c.prop}\`, câu cửa miệng "${c.northernTrait}", giọng \`${c.voiceName}\`.`
         )
         .join('\n')}\n\n### Phân đoạn kịch bản\n${project.segments
         .map(
@@ -106,21 +198,22 @@ name: vietnamese-folk-comedy-shorts
 description: >
   Skill sản xuất trọn gói video hoạt hình YouTube Shorts (9:16, 1080x1920) từ
   tiêu đề hoặc nội dung truyện cười dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
-  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc và phụ đề tự động.
+  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc, tự động bổ sung nhân vật/đạo cụ mới
+  khi chưa có trong kho tài nguyên và xuất phụ đề tự động.
 ---
 
 # Quy Trình Sản Xuất Video Hoạt Hình Truyện Cười Dân Gian (YouTube Shorts)
 
 ## 1. Nguyên Tắc Cốt Lõi
-- **Định dạng**: Dọc 9:16 (1080x1920), thời lượng tối ưu 35–55 giây (4–6 phân đoạn).
+- **Định dạng**: Dọc 9:16 (1080x1920), thời lượng linh hoạt 35–180 giây (4–15 phân đoạn tùy độ dài truyện, hỗ trợ tối đa 3 phút trên YouTube Shorts).
 - **Ngôn ngữ & Giọng điệu**: 100% giọng điệu miền Bắc chuẩn mực, sử dụng khẩu khí dân gian Bắc Bộ (*"thưa các bác"*, *"ấy thế mà"*, *"chả là"*, *"cơ mà"*, *"rõ khổ"*, *"nhá"*).
-- **Đồng nhất tuyệt đối**: Thiết lập Character Bible cố định (trang phục truyền thống, màu sắc, mũ/khăn xếp, râu, đạo cụ) và Setting Bible cố định trước khi dựng cảnh.
+- **Đồng nhất tuyệt đối & Tự mở rộng kho tài nguyên**: Khóa Character Bible từ kho có sẵn (\`human\`, \`coconut_shell\`, \`animal_cat\`, \`animal_dog\`, \`animal_frog\`) và đạo cụ dân gian; nếu truyện xuất hiện nhân vật hoặc đạo cụ chưa có trong kho, AI tự động sinh vector \`custom_svg\` đồng nhất nét vẽ và lưu vào kho tài nguyên.
 
 ## 2. Bước 1 — Xây Dựng Character Bible & Storyboard
-1. Nhận đầu vào: Chỉ cần **Tên truyện** (AI tự tái hiện cốt truyện chuẩn) hoặc **Nội dung truyện thô**.
-2. Khóa danh sách nhân vật (1–4 nhân vật) kèm mã màu trang phục, kiểu áo (*áo dài khăn đóng, áo nâu nông dân, áo tứ thân, áo gấm phú ông, thầy bói kính đen*) và phân vai giọng đọc.
+1. Nhận đầu vào: Chỉ cần **Tên truyện** hoặc **Nội dung truyện thô**.
+2. Kiểm tra kho nhân vật/đạo cụ: Dùng mẫu có sẵn (Sọ Dưa, Mèo Trạng Quỳnh, Trạng Nguyên, Cô Tấm, Phú Ông, Thầy Bói...) hoặc tự động tạo SVG nhân vật/đạo cụ mới nếu chưa có.
 3. Khóa bối cảnh Bắc Bộ (*Sân đình cây đa, Đường làng lũy tre, Nhà tranh sân gạch, Chợ quê quán nước, Nhà gỗ phú ông*).
-4. Chia 4–6 nhịp: **Hook (0–4s) -> Mở đầu -> Leo thang -> Cao trào -> Chốt hạ gây cười**.
+4. Chia 4–15 nhịp theo thời lượng mục tiêu (35s–180s): **Hook (0–4s) -> Mở đầu -> Leo thang (nhiều hồi với truyện dài) -> Cao trào -> Chốt hạ gây cười**.
 
 ## 3. Bước 2 — Lồng Tiếng Giọng Miền Bắc & Căn Thời Gian Thực
 - Tạo audio WAV cho từng phân đoạn với chỉ dẫn phong cách *"Authentic Northern Vietnamese (Hanoi accent) folk storyteller"*.
@@ -144,7 +237,7 @@ export interface GithubSkillFile {
 export function getGithubSkillFiles(project?: StoryProject | null): GithubSkillFile[] {
   const readmeContent = `# Làng Cười Shorts — Skill & Studio Hoạt Hình Truyện Cười Dân Gian
 
-Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện cười dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có đồng nhất nhân vật, bối cảnh Bắc Bộ, lồng tiếng giọng miền Bắc và phụ đề tự động.
+Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể **tên truyện** hoặc **nội dung truyện cười dân gian Việt Nam** thành video hoạt hình dọc **1080×1920 (YouTube Shorts)** có đồng nhất nhân vật, bối cảnh Bắc Bộ, lồng tiếng giọng miền Bắc, tự động sinh thêm nhân vật/đạo cụ chưa có trong kho và xuất phụ đề tự động.
 
 ## Cấu Trúc Gói Skill Chia Sẻ Lên GitHub
 
@@ -157,12 +250,6 @@ Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể 
             ├── northern_dialect_and_voices.md
             └── character_and_setting_schema.md
 \`\`\`
-
-## Cách Cài Đặt & Sử Dụng Cho AI Agent
-
-1. Đẩy thư mục \`skills/vietnamese-folk-comedy-shorts/\` cùng \`README.md\` lên repository GitHub của bạn.
-2. Người dùng chỉ cần chép thư mục skill vào dự án (tương thích Gemini CLI, Claude Code, Cursor, Codex, AI Studio).
-3. Gõ tên truyện (ví dụ: *"Thầy bói xem voi"*, *"Lợn cưới áo mới"*) hoặc dán nội dung truyện để AI tự xây dựng kịch bản, nhân vật đồng nhất và lời lồng tiếng miền Bắc.
 `;
 
   const northernDialectRef = `# Quy Chuẩn Giọng Điệu Miền Bắc & Phân Vai Lồng Tiếng
@@ -178,15 +265,10 @@ Bộ công cụ và **AI Skill chuẩn hóa** giúp tự động chuyển thể 
 - **Puck**: Anh Tễu / Anh nông dân lém lỉnh (nhanh nhẹn, tinh nghịch)
 - **Fenrir**: Phú Ông / Quan Huyện / Thầy Bói Cả (dày, bệ vệ, hài hước)
 - **Kore**: Chị Hàng Cá / Cô Tấm (sắc sảo, rõ lời)
-- **Zephyr**: Bà Hàng Xóm / Học Trò (tươi sáng, lanh lợi)
-
-## 3. Mẫu Prompt speechMetadata.style
-\`\`\`text
-Authentic Northern Vietnamese (Hanoi accent) folk storyteller, warm and witty comedic timing, crisp Northern Vietnamese pronunciation and tones, engaging YouTube Shorts pacing.
-\`\`\`
+- **Zephyr**: Bà Hàng Xóm / Học Trò / Sọ Dưa (tươi sáng, lanh lợi)
 `;
 
-  const schemaRef = `# Quy Chuẩn Đồng Nhất Nhân Vật & Bối Cảnh
+  const schemaRef = `# Quy Chuẩn Đồng Nhất Nhân Vật, Đạo Cụ & Mở Rộng Kho Tài Nguyên
 
 ## 1. 5 Bối Cảnh Làng Quê Bắc Bộ (SettingId)
 - \`banyan_yard\`: Sân đình cây đa & giếng nước
@@ -195,13 +277,17 @@ Authentic Northern Vietnamese (Hanoi accent) folk storyteller, warm and witty co
 - \`village_market\`: Chợ quê & quán nước chè
 - \`mandarin_hall\`: Nhà gỗ phú ông & công đường
 
-## 2. Trường Khóa Nhân Vật (CharacterDNA)
-- \`outfitStyle\`: \`ao_dai_khan_dong\` | \`ao_nau_nong_dan\` | \`ao_tu_than_yem\` | \`quan_ao_phu_ong\` | \`thay_boi_kinh_den\`
-- \`hatStyle\`: \`khan_xep\` | \`non_la\` | \`mu_canh_chuon\` | \`khan_mo_qua\` | \`none\`
-- \`beardStyle\`: \`none\` | \`goatee\` | \`long_elder\` | \`mustache\`
-- \`prop\`: \`none\` | \`bamboo_cane\` | \`paper_fan\` | \`scroll\` | \`water_pipe\` | \`coin_pouch\`
-- \`sceneProp\`: \`none\` | \`elephant\` | \`pig\` | \`rooster\` | \`wooden_sign\` | \`tea_set\` | \`gold_bowl\` | \`stone_well\`
-- \`cameraMotion\`: \`zoom-in\` | \`pan-left\` | \`pan-right\` | \`static-shake\`
+## 2. Hình Thái Nhân Vật (CharacterForm)
+- \`human\`: Nhân vật người dân gian
+- \`coconut_shell\`: Sọ Dưa (quả dừa tròn biết nói)
+- \`animal_cat\`: Con Mèo (truyện Trạng Quỳnh lấy mèo của chúa)
+- \`animal_dog\`: Con Chó vàng làng quê
+- \`animal_frog\`: Cóc / Ếch dân gian (Cóc kiện trời)
+- \`custom_svg\`: Tự động tạo vector 2D đồng bộ khi truyện có nhân vật chưa có trong kho
+
+## 3. Trang Phục & Đạo Cụ Mở Rộng
+- \`outfitStyle\`: \`ao_dai_khan_dong\` | \`ao_nau_nong_dan\` | \`ao_tu_than_yem\` | \`quan_ao_phu_ong\` | \`thay_boi_kinh_den\` | \`trang_nguyen_ao_mao\` | \`co_tam_ao_yem\` | \`linh_le_trai\`
+- \`sceneProp\`: \`none\` | \`elephant\` | \`pig\` | \`rooster\` | \`cat\` | \`coconut_shell\` | \`royal_feast\` | \`bamboo_flute\` | \`magic_carambola\` | \`ox_cart\` | \`painting_scroll\` | \`wooden_sign\` | \`tea_set\` | \`gold_bowl\` | \`stone_well\` | \`custom_svg\`
 `;
 
   const files: GithubSkillFile[] = [
@@ -225,7 +311,7 @@ Authentic Northern Vietnamese (Hanoi accent) folk storyteller, warm and witty co
     },
     {
       id: 'schema-ref',
-      label: 'Schema Nhân Vật',
+      label: 'Schema Tài Nguyên',
       repoPath: 'skills/vietnamese-folk-comedy-shorts/references/character_and_setting_schema.md',
       content: schemaRef,
     },
@@ -250,4 +336,3 @@ Authentic Northern Vietnamese (Hanoi accent) folk storyteller, warm and witty co
 
   return files;
 }
-

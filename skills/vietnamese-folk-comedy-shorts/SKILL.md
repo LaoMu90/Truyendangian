@@ -3,7 +3,8 @@ name: vietnamese-folk-comedy-shorts
 description: >
   Skill sản xuất trọn gói video hoạt hình YouTube Shorts (9:16, 1080x1920) từ
   tiêu đề hoặc nội dung truyện cười dân gian Việt Nam, đảm bảo đồng nhất nhân vật,
-  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc và phụ đề tự động.
+  bối cảnh làng quê Bắc Bộ, lồng tiếng giọng miền Bắc, tự động mở rộng kho nhân vật/đạo cụ
+  khi phát hiện nhân vật mới và xuất phụ đề tự động.
 ---
 
 # Vietnamese Folk Comedy YouTube Shorts Production Skill
@@ -13,25 +14,25 @@ Skill này biến đầu vào cực ngắn (**chỉ tên truyện** hoặc **đo
 ## 1. Quy Tắc Bắt Buộc Khi Áp Dụng
 
 1. **Đầu vào linh hoạt**:
-   - Nếu người dùng chỉ đưa **tiêu đề** (ví dụ: *"Thầy bói xem voi"*, *"Lợn cưới áo mới"*, *"Treo biển"*, *"Tam đại con gà"*): tái hiện đầy đủ cốt truyện dân gian kinh điển, giữ nguyên thông điệp và cú twist gây cười.
+   - Nếu người dùng chỉ đưa **tiêu đề** (ví dụ: *"Thầy bói xem voi"*, *"Sọ Dưa đi chăn bò"*, *"Trạng Quỳnh lấy mèo của chúa"*, *"Lợn cưới áo mới"*, *"Treo biển"*): tái hiện đầy đủ cốt truyện dân gian kinh điển, giữ nguyên thông điệp và cú twist gây cười.
    - Nếu người dùng dán **nội dung truyện**: chuyển thể trung thành các tình tiết đắt giá nhất thành 4–6 phân đoạn Shorts.
 2. **Giọng điệu miền Bắc đồng nhất**:
    - Đọc kỹ [`references/northern_dialect_and_voices.md`](references/northern_dialect_and_voices.md) trước khi viết lời thoại.
    - Sử dụng khẩu khí, từ đệm và cách xưng hô đặc trưng đồng bằng Bắc Bộ.
-3. **Đồng nhất nhân vật & bối cảnh**:
+3. **Đồng nhất nhân vật, bối cảnh & Tự mở rộng kho tài nguyên**:
    - Đọc kỹ [`references/character_and_setting_schema.md`](references/character_and_setting_schema.md).
-   - Khóa `CharacterDNA` (kiểu áo, mã màu chính/phụ, mũ/khăn, râu, kính, đạo cụ, giọng đọc) ngay từ đầu và giữ nguyên trong mọi phân đoạn.
-   - Khóa `SettingId` trong 5 bối cảnh làng quê Bắc Bộ (`banyan_yard`, `country_road`, `thatched_house`, `village_market`, `mandarin_hall`).
+   - Chọn hình thái nhân vật (`characterForm`) phù hợp từ kho có sẵn (`human`, `coconut_shell` cho Sọ Dưa, `animal_cat` cho Mèo Trạng Quỳnh, `animal_dog`, `animal_frog`).
+   - **Quy tắc tự tạo bổ sung**: Nếu truyện xuất hiện nhân vật hoặc đạo cụ **chưa có trong kho tài nguyên** (ví dụ: Ông Bụt, Con Cọp, Cá Bống, Cây Tre trăm đốt...), chuyển sang `custom_svg`, tự động sinh vector 2D nét mực dân gian (`#1E1B18`) đồng nhất phong cách và lưu vào kho tài nguyên để tái sử dụng.
 
 ---
 
 ## 2. Quy Trình 4 Bước Sản Xuất Shorts
 
-### Bước 1 — Phân Tích Nhịp Truyện (35–55 giây)
-Chia truyện thành **4–6 phân đoạn (segments)** theo cấu trúc giữ chân người xem YouTube Shorts:
+### Bước 1 — Phân Tích Nhịp Truyện & Thời Lượng (35–180 giây)
+Tùy độ dài truyện gốc, chọn thời lượng mục tiêu (35s nhanh gọn, 55s chuẩn, 90s truyện vừa, 120s–180s cho truyện dài tối đa 3 phút trên YouTube Shorts) và chia thành **4–15 phân đoạn (segments)** theo cấu trúc giữ chân người xem:
 1. **Hook (0–4s)**: Đặt tình huống trớ trêu hoặc câu hỏi gây tò mò ngay câu đầu tiên.
 2. **Mở màn**: Giới thiệu nhân vật đồng nhất trong bối cảnh làng quê.
-3. **Leo thang**: Các màn đối đáp tung hứng hài hước (1–2 câu ngắn mỗi lượt).
+3. **Leo thang**: Các màn đối đáp tung hứng hài hước (tăng số hồi/cảnh với truyện dài để không bị cắt xén tình tiết).
 4. **Cao trào**: Hành động hoặc lời nói đẩy mâu thuẫn lên đỉnh điểm (`cameraMotion: "static-shake"`).
 5. **Chốt hạ**: Cú twist gây cười cuối truyện kèm lời bình hóm hỉnh của Người kể chuyện.
 
@@ -50,8 +51,5 @@ Chia truyện thành **4–6 phân đoạn (segments)** theo cấu trúc giữ c
 
 ### Bước 4 — Dựng Khung Hình 9:16 & Xuất MP4 Chuẩn YouTube Shorts
 - Độ phân giải xuất: `1080×1920`, tốc độ khung hình `24fps`.
-- Vùng an toàn hiển thị:
-  - Hook Banner đặt ở phía trên (`y ≈ 128px`).
-  - Phụ đề tự động đặt ở khoảng `y ≈ 1300–1450px` (tránh bị che bởi mô tả dưới và cụm nút tương tác bên phải của YouTube Shorts).
-- Âm thanh: Trộn giọng lồng tiếng miền Bắc với nhạc nền ngũ cung (đàn tranh/sáo trúc nhẹ ở mức `15%–25%`), nén `libx264 (yuv420p)` + `aac (48kHz, 192kbps)` với `+faststart`.
-- Kèm theo bộ **YouTube Shorts Metadata**: Tiêu đề (`< 70 ký tự`), mô tả, bộ `#hashtags` và bình luận ghim gợi mở tương tác.
+- Vùng an toàn hiển thị: Hook Banner phía trên (`y ≈ 128px`), phụ đề tự động ở khoảng `y ≈ 1300–1450px`.
+- Trộn giọng lồng tiếng miền Bắc với nhạc nền ngũ cung (đàn tranh/sáo trúc nhẹ ở mức `15%–25%`), nén `libx264 (yuv420p)` + `aac (48kHz, 192kbps)` với `+faststart`.

@@ -3,6 +3,7 @@ import { Eye, FileText, Music, Pause, Play, RotateCcw } from 'lucide-react';
 import { FolkMusicPreview } from '../lib/audioSynth';
 import type { ExportProgressState } from '../lib/exporter';
 import {
+  preloadProjectCustomAssets,
   preloadSettingImages,
   renderShortsFrame,
   SHORTS_HEIGHT,
@@ -33,13 +34,20 @@ export function ShortsPreviewPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(false);
+  const [assetsReadyTick, setAssetsReadyTick] = useState(0);
 
   const timeline = useMemo(() => (project ? buildTimeline(project) : null), [project]);
 
   // Preload all 5 Northern Vietnamese backdrop paintings on mount
   useEffect(() => {
-    preloadSettingImages();
+    preloadSettingImages().then(() => setAssetsReadyTick((t) => t + 1));
   }, []);
+
+  // Preload custom SVG character/prop assets whenever project updates
+  useEffect(() => {
+    if (!project) return;
+    preloadProjectCustomAssets(project).then(() => setAssetsReadyTick((t) => t + 1));
+  }, [project]);
 
   // Jump to selected segment when clicked in storyboard
   useEffect(() => {
@@ -57,7 +65,7 @@ export function ShortsPreviewPlayer({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderShortsFrame(ctx, project, timeline, currentTime, { showSafeZone });
-  }, [project, timeline, currentTime, showSafeZone]);
+  }, [project, timeline, currentTime, showSafeZone, assetsReadyTick]);
 
   // Real-time synchronized audio + 30fps canvas playback loop
   useEffect(() => {

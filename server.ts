@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -139,8 +139,37 @@ function mixVoiceAndMusicPcm(voicePcm: Buffer, musicPcm: Buffer, musicVolume: nu
   return out;
 }
 
+const modelCooldownUntil = new Map<string, number>();
+
+function isModelCoolingDown(model: string): boolean {
+  const until = modelCooldownUntil.get(model);
+  if (!until) return false;
+  if (Date.now() > until) {
+    modelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function markModelQuotaExhausted(model: string, durationMs = 5 * 60 * 1000) {
+  modelCooldownUntil.set(model, Date.now() + durationMs);
+}
+
+function isDailyQuotaExhausted(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes('GenerateRequestsPerDay') ||
+    raw.includes('PerDay') ||
+    raw.includes('exceeded your current quota') ||
+    raw.includes('Quota exceeded for metric')
+  );
+}
+
 function isTransientError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
+  if (isDailyQuotaExhausted(err)) {
+    return false;
+  }
   return (
     raw.includes('503') ||
     raw.includes('UNAVAILABLE') ||
@@ -154,19 +183,24 @@ function isTransientError(err: unknown): boolean {
   );
 }
 
-async function callWithRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+function shouldFallbackModel(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return isDailyQuotaExhausted(err) || isTransientError(err) || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED');
+}
+
+async function callWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
   let lastErr: unknown;
-  const delays = [1200, 2600, 4500];
+  const delays = [600, 1400];
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       return await fn();
     } catch (err) {
       lastErr = err;
-      if (!isTransientError(err) || attempt === maxAttempts - 1) {
+      if (isDailyQuotaExhausted(err) || !isTransientError(err) || attempt === maxAttempts - 1) {
         throw err;
       }
-      const jitter = Math.floor(Math.random() * 400);
-      await new Promise((r) => setTimeout(r, (delays[attempt] ?? 3000) + jitter));
+      const jitter = Math.floor(Math.random() * 250);
+      await new Promise((r) => setTimeout(r, (delays[attempt] ?? 1200) + jitter));
     }
   }
   throw lastErr;
@@ -180,10 +214,17 @@ function extractGeminiError(err: unknown): { status: number; message: string } {
       message: 'API Key chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra GEMINI_API_KEY trong Settings > Secrets.',
     };
   }
+  if (isDailyQuotaExhausted(err)) {
+    return {
+      status: 429,
+      message:
+        'Đã hết lượt miễn phí trong ngày (Free Tier Quota) cho mô hình AI này. Vui lòng đợi chu kỳ mới hoặc dùng API Key trả phí để tiếp tục không giới hạn.',
+    };
+  }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
     return {
       status: 503,
-      message: 'Máy chủ AI hiện đang có lưu lượng truy cập cao tạm thời (503). Hệ thống đã thử lại tự động nhưng chưa thành công — vui lòng đợi vài giây rồi nhấn lại.',
+      message: 'Máy chủ AI hiện đang có lưu lượng truy cập cao tạm thời (503). Vui lòng đợi vài giây rồi nhấn thử lại.',
     };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
@@ -206,34 +247,191 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
+    if (kind === 'prop') {
+      return `<svg viewBox="0 0 240 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="120" cy="215" rx="70" ry="16" fill="#00000022"/><rect x="52" y="75" width="136" height="118" rx="22" fill="#D97706" stroke="#1E1B18" stroke-width="4"/><path d="M52 108 H188" stroke="#1E1B18" stroke-width="4"/><circle cx="120" cy="142" r="22" fill="#FDE68A" stroke="#1E1B18" stroke-width="4"/></svg>`;
+    }
+    return `<svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg"><ellipse cx="120" cy="296" rx="54" ry="12" fill="#00000022"/><path d="M74 286 L84 185 Q120 172 156 185 L166 286 Z" fill="#B45309" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/><circle cx="120" cy="126" r="56" fill="#F0C29C" stroke="#1E1B18" stroke-width="4"/><circle cx="101" cy="120" r="7" fill="#1E1B18"/><circle cx="139" cy="120" r="7" fill="#1E1B18"/><path d="M98 145 Q120 163 142 145" fill="none" stroke="#1E1B18" stroke-width="4" stroke-linecap="round"/><path d="M62 96 Q120 50 178 96 Z" fill="#92400E" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/></svg>`;
+  }
+
+  async function generateFolkSvgMarkup(
+    name: string,
+    description: string,
+    kind: 'character' | 'prop',
+    fallbackOnError = false
+  ): Promise<string> {
+    const prompt =
+      kind === 'character'
+        ? `Create a clean, expressive 2D Vietnamese folk cartoon vector illustration of the character "${name}" (${description}).
+Requirements:
+- Return ONLY raw valid <svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary).
+- Center the full-body character cleanly inside x=20..220, y=15..305 with feet/base near y=300.
+- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4" stroke-linejoin="round" stroke-linecap="round") and warm vibrant folk cartoon fills (like Dong Ho folk art).
+- Give the character expressive cartoon eyes and personality matching Vietnamese folklore.`
+        : `Create a clean 2D Vietnamese folk cartoon vector illustration of the prop/object "${name}" (${description}).
+Requirements:
+- Return ONLY raw valid <svg viewBox="0 0 240 260" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary).
+- Center the object cleanly inside x=20..220, y=20..240.
+- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4" stroke-linejoin="round" stroke-linecap="round") and warm traditional folk colors.`;
+
+    let svgRes;
+    try {
+      if (!isModelCoolingDown('gemini-4-hydrogen')) {
+        try {
+          svgRes = await callWithRetry(
+            () =>
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: prompt,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                },
+              }),
+            1
+          );
+        } catch (err) {
+          if (isDailyQuotaExhausted(err)) {
+            markModelQuotaExhausted('gemini-4-hydrogen');
+          }
+          if (shouldFallbackModel(err)) {
+            svgRes = await callWithRetry(
+              () =>
+                ai.models.generateContent({
+                  model: 'gemini-3.5-flash-lite',
+                  contents: prompt,
+                }),
+              1
+            );
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        svgRes = await callWithRetry(
+          () =>
+            ai.models.generateContent({
+              model: 'gemini-3.5-flash-lite',
+              contents: prompt,
+            }),
+          1
+        );
+      }
+
+      const raw = (svgRes.text ?? '').trim();
+      const match = raw.match(/<svg[\s\S]*?<\/svg>/i);
+      if (match) {
+        return match[0];
+      }
+      return buildFallbackFolkSvg(kind);
+    } catch (err) {
+      if (fallbackOnError) {
+        console.warn(`SVG generation fallback for "${name}":`, err instanceof Error ? err.message : err);
+        return buildFallbackFolkSvg(kind);
+      }
+      throw err;
+    }
+  }
+
+  app.post('/api/assets/generate-custom', async (req, res) => {
+    try {
+      const { name, description, kind = 'character' } = req.body ?? {};
+      if (!name || typeof name !== 'string') {
+        res.status(400).json({ error: 'Thiếu tên tài nguyên cần tạo.' });
+        return;
+      }
+      const svgMarkup = await generateFolkSvgMarkup(
+        name.trim(),
+        typeof description === 'string' && description.trim() ? description.trim() : name.trim(),
+        kind === 'prop' ? 'prop' : 'character'
+      );
+      res.json({ svgMarkup });
+    } catch (err) {
+      const { status, message } = extractGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   // Stage 1: Generate Character Bible, Consistent Setting & Shorts Storyboard via gemini-4-hydrogen
   app.post('/api/story/generate', async (req, res) => {
     try {
-      const { titleOrText, narratorVoiceName = 'Charon', pacingMode = 'fast_shorts' } = req.body ?? {};
+      const {
+        titleOrText,
+        narratorVoiceName = 'Charon',
+        pacingMode = 'fast_shorts',
+        targetDurationSec,
+        savedAssets = [],
+      } = req.body ?? {};
       if (!titleOrText || typeof titleOrText !== 'string' || !titleOrText.trim()) {
         res.status(400).json({ error: 'Vui lòng nhập tên truyện hoặc nội dung truyện cười dân gian.' });
         return;
       }
 
-      const systemInstruction = `Bạn là Đạo diễn & Biên kịch chuyên sản xuất video hoạt hình YouTube Shorts (dọc 9:16, thời lượng ~35-55 giây) chuyển thể từ TRUYỆN CƯỜI DÂN GIAN VIỆT NAM.
+      const fallbackDurationByMode: Record<string, number> = {
+        fast_shorts: 35,
+        classic_folk: 55,
+        extended_shorts: 90,
+        long_story: 120,
+        full_3min: 180,
+      };
+      const rawDuration = Number(targetDurationSec);
+      const clampedDuration = Math.max(
+        25,
+        Math.min(
+          180,
+          Number.isFinite(rawDuration) && rawDuration > 0
+            ? Math.round(rawDuration)
+            : fallbackDurationByMode[String(pacingMode)] ?? 35
+        )
+      );
+
+      const durationPlan =
+        clampedDuration <= 42
+          ? { segRange: '4–5 phân đoạn', linesPerSeg: '1–2 câu ngắn', minWords: 80, maxWords: 115 }
+          : clampedDuration <= 65
+          ? { segRange: '5–7 phân đoạn', linesPerSeg: '2 câu vừa', minWords: 125, maxWords: 175 }
+          : clampedDuration <= 100
+          ? { segRange: '7–10 phân đoạn', linesPerSeg: '2–3 câu', minWords: 195, maxWords: 270 }
+          : clampedDuration <= 140
+          ? { segRange: '9–12 phân đoạn', linesPerSeg: '2–3 câu giàu thoại', minWords: 275, maxWords: 365 }
+          : { segRange: '12–15 phân đoạn', linesPerSeg: '2–4 câu đầy đủ diễn biến', minWords: 375, maxWords: 470 };
+
+      const savedNamesList = Array.isArray(savedAssets) && savedAssets.length > 0
+        ? `\nKho tài nguyên tùy chỉnh đã có sẵn của người dùng: ${savedAssets.map((a: any) => `${a.name} (${a.kind})`).join(', ')}.`
+        : '';
+
+      const systemInstruction = `Bạn là Đạo diễn & Biên kịch chuyên sản xuất video hoạt hình YouTube Shorts (dọc 9:16, hỗ trợ linh hoạt từ 25 đến tối đa 180 giây / 3 phút) chuyển thể từ TRUYỆN CƯỜI DÂN GIAN VIỆT NAM.
 
 NHIỆM VỤ BẮT BUỘC:
-1. Nếu người dùng chỉ nhập TÊN TRUYỆN (ví dụ: "Thầy bói xem voi", "Lợn cưới áo mới", "Tam đại con gà", "Treo biển"...), hãy tái hiện đúng cốt truyện dân gian kinh điển của Việt Nam một cách dí dỏm, gọn gàng, giữ trọn cú twist gây cười cuối truyện. Nếu người dùng dán NỘI DUNG TRUYỆN, hãy chuyển thể sát nội dung đó thành kịch bản phân cảnh Shorts.
-2. GIỌNG ĐIỆU MIỀN BẮC CHUẨN MỰC:
+1. Nếu người dùng chỉ nhập TÊN TRUYỆN (ví dụ: "Thầy bói xem voi", "Sọ Dưa", "Trạng Quỳnh lấy mèo", "Lợn cưới áo mới", "Tam đại con gà", "Treo biển"...), hãy tái hiện đúng cốt truyện dân gian kinh điển của Việt Nam một cách dí dỏm, trọn vẹn, giữ trọn cú twist gây cười cuối truyện. Nếu người dùng dán NỘI DUNG TRUYỆN DÀI, hãy giữ đầy đủ các tình tiết và đối đáp đắt giá tương ứng với thời lượng mục tiêu.
+2. GIỌNG ĐIỆU MIỀN BẮC & THỜI LƯỢNG MỤC TIÊU (~${clampedDuration} GIÂY):
    - Toàn bộ lời thoại và lời dẫn chuyện PHẢI dùng từ ngữ, ngữ điệu, khẩu khí đặc trưng miền Bắc (Hà Nội / đồng bằng Bắc Bộ): ví dụ "thưa các bác", "ấy thế mà", "chả là", "cơ mà", "rõ khổ", "gớm thật", "nhá", "đấy", "chứ lị", "bẩm cụ", "ối giời ơi".
    - TUYỆT ĐỐI KHÔNG dùng từ ngữ miền Nam/Trung ("hông", "nha", "dzậy", "mắc cười quá trời", "răng rứa").
-   - Lời thoại ngắn gọn, giàu nhịp điệu hài hước, hợp lồng tiếng tốc độ cuốn hút cho YouTube Shorts (${pacingMode === 'fast_shorts' ? 'nhịp nhanh gọn 4-5 phân đoạn' : 'nhịp kể chuyện dân gian vừa phải 5-6 phân đoạn'}).
-3. ĐỒNG NHẤT NHÂN VẬT & BỐI CẢNH:
-   - Xây dựng danh sách nhân vật cố định (1-4 nhân vật chính) với ngoại hình, trang phục truyền thống Bắc Bộ nhất quán từ đầu đến cuối (áo dài khăn đóng, áo nâu nông dân, áo tứ thân yếm, phú ông áo gấm, thầy bói kính đen...).
+   - BẮT BUỘC phân bổ đúng độ dài để khi đọc thành tiếng đạt khoảng **${clampedDuration} giây**:
+     * Chia thành **${durationPlan.segRange}**.
+     * Mỗi phân đoạn có **${durationPlan.linesPerSeg}**.
+     * Tổng số từ toàn bộ lời đọc ("text") nằm trong khoảng **${durationPlan.minWords}–${durationPlan.maxWords} từ** (tốc độ kể truyện tự nhiên ~2.6 từ/giây). Với truyện dài hoặc thời lượng >= 90 giây, KHÔNG tóm tắt quá cụt lủn mà phải khai thác đầy đủ diễn biến, lời đối đáp tung hứng giữa các nhân vật.
+3. ĐỒNG NHẤT NHÂN VẬT, GIỚI TÍNH, TẦM VÓC & MỞ RỘNG KHO TÀI NGUYÊN:
+   - Chọn hình thái nhân vật ("characterForm") ĐÚNG VỚI TRUYỆN:
+     * "human": người dân gian bình thường — phân tách rõ giới tính & độ tuổi:
+       - Nam ("gender": "male"): dùng trang phục nam (ao_dai_khan_dong, ao_nau_nong_dan, quan_ao_phu_ong, thay_boi_kinh_den, trang_nguyen_ao_mao, linh_le_trai).
+       - Nữ ("gender": "female"): ưu tiên ao_tu_than_yem, co_tam_ao_yem, hoặc ao_dai_khan_dong để hệ thống vẽ tóc dài nữ, hàng mi cong, yếm đào/váy xòe phân biệt rõ.
+       - Trẻ em ("ageGroup": "child", "heightScale": 0.68): BẮT BUỘC dùng cho nhân vật "cậu bé", "cô bé", "chú bé", "em bé" để tạo hình nhỏ nhắn hơn hẳn người lớn!
+     * "ong_but": CHUYÊN DÙNG cho **Ông Bụt / Tiên ông** (cưỡi mây, hào quang, râu tóc bạc phơ, áo đạo bào, cầm phất trần).
+     * "co_tien": CHUYÊN DÙNG cho **Cô Tiên / Bà Tiên / Tiên nữ** (bay trên mây lấp lánh, dải lụa đào, tóc cài trâm hoa, cầm cành sen phép).
+     * "coconut_shell": nhân vật Sọ Dưa (quả dừa tròn biết lăn và nói chuyện)
+     * "animal_cat": Con Mèo (ví dụ mèo trong truyện Trạng Quỳnh nuôi mèo)
+     * "animal_dog": Con Chó vàng làng quê
+     * "animal_frog": Cóc / Ếch dân gian (ví dụ Cóc kiện trời)
+     * "custom_svg": CHỈ DÙNG khi truyện xuất hiện nhân vật đặc biệt CHƯA CÓ trong 7 mẫu trên (ví dụ: Con Cọp, Con Gấu, Con Quạ, Chú Cuội, Thần Gió, Cá Bống...). Khi dùng "custom_svg", bắt buộc điền rõ "customVisualDescription" để hệ thống tự động vẽ thêm nhân vật đó vào kho!${savedNamesList}
    - Chọn bối cảnh phù hợp nhất trong 5 bối cảnh làng quê Bắc Bộ có sẵn:
      * "banyan_yard": Sân đình, cây đa, giếng nước đầu làng
      * "country_road": Đường làng lũy tre, cánh đồng lúa
      * "thatched_house": Nhà tranh vách đất, sân gạch, chum nước
      * "village_market": Chợ quê, quán nước chè đầu làng
-     * "mandarin_hall": Nhà gỗ phú ông, công đường, sập gụ đèn lồng
-   - Chọn đạo cụ sân khấu ("sceneProp") nếu phù hợp cốt truyện: "elephant", "pig", "rooster", "wooden_sign", "tea_set", "gold_bowl", "stone_well", hoặc "none".
+     * "mandarin_hall": Nhà gỗ phú ông, phủ chúa, công đường, sập gụ đèn lồng
+   - Chọn đạo cụ sân khấu ("sceneProp") từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola", "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", hoặc "custom_svg" (nếu cần vật thể đặc biệt chưa có trong kho thì điền "customPropName" và "customPropDescription").
 4. PHỤ ĐỀ & LỜI THOẠI:
-   - Mỗi phân đoạn (segment) gồm 1-2 câu ngắn (lines).
+   - Mỗi phân đoạn (segment) gồm ${durationPlan.linesPerSeg} (lines).
    - "text": lời đọc cho AI lồng tiếng (có thể thêm tự nhiên nhịp cảm xúc như "<laugh>" ở câu cười chốt hạ nếu hợp lý).
    - "subtitleText": văn bản phụ đề sạch (KHÔNG chứa thẻ <laugh> hay <breath>), ngắt vừa đẹp để hiển thị rõ trên màn hình dọc YouTube Shorts.
    - "speakerId": dùng "narrator" cho Người kể chuyện, hoặc id nhân vật (như "char_1", "char_2") khi nhân vật đối thoại trực tiếp.`;
@@ -258,17 +456,25 @@ NHIỆM VỤ BẮT BUỘC:
                   type: Type.OBJECT,
                   properties: {
                     id: { type: Type.STRING, description: 'ID duy nhất như char_1, char_2' },
-                    name: { type: Type.STRING, description: 'Tên nhân vật (ví dụ: Thầy Bói Cả, Anh Lợn Cưới, Cụ Lý...)' },
+                    name: { type: Type.STRING, description: 'Tên nhân vật (ví dụ: Sọ Dưa, Mèo Trạng Quỳnh, Thầy Bói Cả...)' },
                     role: { type: Type.STRING, description: 'Vai trò ngắn gọn' },
+                    characterForm: {
+                      type: Type.STRING,
+                      description: 'Một trong: human, ong_but, co_tien, coconut_shell, animal_cat, animal_dog, animal_frog, custom_svg',
+                    },
+                    customVisualDescription: {
+                      type: Type.STRING,
+                      description: 'Mô tả ngoại hình chi tiết bằng tiếng Anh nếu characterForm là custom_svg',
+                    },
                     gender: { type: Type.STRING, description: 'male hoặc female' },
-                    ageGroup: { type: Type.STRING, description: 'young, adult, hoặc elder' },
+                    ageGroup: { type: Type.STRING, description: 'child (nếu là cậu bé/cô bé/trẻ em), young, adult, hoặc elder' },
                     skinTone: { type: Type.STRING, description: 'Mã màu da hex ấm tự nhiên như #F2C6A0 hoặc #E4B287' },
                     outfitStyle: {
                       type: Type.STRING,
-                      description: 'Một trong: ao_dai_khan_dong, ao_nau_nong_dan, ao_tu_than_yem, quan_ao_phu_ong, thay_boi_kinh_den',
+                      description: 'Một trong: ao_dai_khan_dong, ao_nau_nong_dan, ao_tu_than_yem, quan_ao_phu_ong, thay_boi_kinh_den, trang_nguyen_ao_mao, co_tam_ao_yem, linh_le_trai',
                     },
-                    outfitColor: { type: Type.STRING, description: 'Mã màu hex trang phục chính đậm chất dân gian' },
-                    accentColor: { type: Type.STRING, description: 'Mã màu hex khăn/thắt lưng tạo điểm nhấn' },
+                    outfitColor: { type: Type.STRING, description: 'Mã màu hex trang phục hoặc màu lông chính' },
+                    accentColor: { type: Type.STRING, description: 'Mã màu hex khăn/thắt lưng/vòng cổ tạo điểm nhấn' },
                     hatStyle: {
                       type: Type.STRING,
                       description: 'Một trong: khan_xep, non_la, mu_canh_chuon, khan_mo_qua, none',
@@ -280,9 +486,9 @@ NHIỆM VỤ BẮT BUỘC:
                     hasDarkGlasses: { type: Type.BOOLEAN },
                     prop: {
                       type: Type.STRING,
-                      description: 'Một trong: none, bamboo_cane, paper_fan, scroll, water_pipe, coin_pouch',
+                      description: 'Một trong: none, bamboo_cane, paper_fan, scroll, water_pipe, coin_pouch, paint_brush, carrying_pole',
                     },
-                    heightScale: { type: Type.NUMBER, description: 'Từ 0.88 đến 1.08' },
+                    heightScale: { type: Type.NUMBER, description: 'Từ 0.65–0.72 cho trẻ em (cậu bé/cô bé), 0.90–1.08 cho người lớn' },
                     personality: { type: Type.STRING, description: 'Tính cách tóm tắt bằng tiếng Việt' },
                     northernTrait: { type: Type.STRING, description: 'Câu cửa miệng / nét nói giọng Bắc đặc trưng' },
                     voiceName: {
@@ -291,11 +497,11 @@ NHIỆM VỤ BẮT BUỘC:
                     },
                     voiceStylePrompt: {
                       type: Type.STRING,
-                      description: 'Chỉ dẫn giọng đọc tiếng Anh ngắn gọn cho TTS (ví dụ: Mischievous Northern Vietnamese peasant voice, lively comedic tone)',
+                      description: 'Chỉ dẫn giọng đọc tiếng Anh ngắn gọn cho TTS',
                     },
                   },
                   required: [
-                    'id', 'name', 'role', 'gender', 'ageGroup', 'skinTone',
+                    'id', 'name', 'role', 'characterForm', 'gender', 'ageGroup', 'skinTone',
                     'outfitStyle', 'outfitColor', 'accentColor', 'hatStyle',
                     'beardStyle', 'hasDarkGlasses', 'prop', 'heightScale',
                     'personality', 'northernTrait', 'voiceName', 'voiceStylePrompt',
@@ -317,8 +523,10 @@ NHIỆM VỤ BẮT BUỘC:
                     timeOfDay: { type: Type.STRING, description: 'Một trong: morning, noon, sunset, evening' },
                     sceneProp: {
                       type: Type.STRING,
-                      description: 'Một trong: none, elephant, pig, rooster, wooden_sign, tea_set, gold_bowl, stone_well',
+                      description: 'Một trong: none, elephant, pig, rooster, cat, coconut_shell, royal_feast, bamboo_flute, magic_carambola, ox_cart, painting_scroll, wooden_sign, tea_set, gold_bowl, stone_well, custom_svg',
                     },
+                    customPropName: { type: Type.STRING, description: 'Tên đạo cụ nếu sceneProp là custom_svg' },
+                    customPropDescription: { type: Type.STRING, description: 'Mô tả đạo cụ bằng tiếng Anh nếu sceneProp là custom_svg' },
                     cameraMotion: {
                       type: Type.STRING,
                       description: 'Một trong: zoom-in, pan-left, pan-right, static-shake',
@@ -369,34 +577,52 @@ NHIỆM VỤ BẮT BUỘC:
             },
       };
 
-      const storyPrompt = `Hãy xây dựng trọn bộ hồ sơ nhân vật, bối cảnh đồng nhất, kịch bản phân đoạn, lời lồng tiếng giọng miền Bắc và metadata YouTube Shorts cho câu chuyện sau:\n\n${titleOrText.trim()}`;
+      const storyPrompt = `Hãy xây dựng trọn bộ hồ sơ nhân vật, bối cảnh đồng nhất, kịch bản phân đoạn (${durationPlan.segRange}, mục tiêu thời lượng đọc ~${clampedDuration} giây với ${durationPlan.minWords}–${durationPlan.maxWords} từ), lời lồng tiếng giọng miền Bắc và metadata YouTube Shorts cho câu chuyện sau:\n\n${titleOrText.trim()}`;
 
       let response;
-      try {
-        response = await callWithRetry(
-          () =>
-            ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: storyPrompt,
-              config: storyConfig,
-            }),
-          3
-        );
-      } catch (primaryErr) {
-        if (isTransientError(primaryErr)) {
-          console.warn('Primary story model busy, falling back to gemini-3.5-flash-lite');
+      if (!isModelCoolingDown('gemini-4-hydrogen')) {
+        try {
           response = await callWithRetry(
             () =>
               ai.models.generateContent({
-                model: 'gemini-3.5-flash-lite',
+                model: 'gemini-4-hydrogen',
                 contents: storyPrompt,
-                config: storyConfig,
+                config: {
+                  ...storyConfig,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                },
               }),
             2
           );
-        } else {
-          throw primaryErr;
+        } catch (primaryErr) {
+          if (isDailyQuotaExhausted(primaryErr)) {
+            markModelQuotaExhausted('gemini-4-hydrogen');
+          }
+          if (shouldFallbackModel(primaryErr)) {
+            console.warn('Primary story model unavailable, falling back to gemini-3.5-flash-lite');
+            response = await callWithRetry(
+              () =>
+                ai.models.generateContent({
+                  model: 'gemini-3.5-flash-lite',
+                  contents: storyPrompt,
+                  config: storyConfig,
+                }),
+              2
+            );
+          } else {
+            throw primaryErr;
+          }
         }
+      } else {
+        response = await callWithRetry(
+          () =>
+            ai.models.generateContent({
+              model: 'gemini-3.5-flash-lite',
+              contents: storyPrompt,
+              config: storyConfig,
+            }),
+          2
+        );
       }
 
       const rawText = (response.text ?? '{}').trim();
@@ -404,11 +630,22 @@ NHIỆM VỤ BẮT BUỘC:
 
       // Sanitize enum values safely
       const validSettings = new Set(['banyan_yard', 'country_road', 'thatched_house', 'village_market', 'mandarin_hall']);
-      const validOutfits = new Set(['ao_dai_khan_dong', 'ao_nau_nong_dan', 'ao_tu_than_yem', 'quan_ao_phu_ong', 'thay_boi_kinh_den']);
+      const validForms = new Set([
+        'human', 'ong_but', 'co_tien', 'coconut_shell',
+        'animal_cat', 'animal_dog', 'animal_frog', 'custom_svg',
+      ]);
+      const validOutfits = new Set([
+        'ao_dai_khan_dong', 'ao_nau_nong_dan', 'ao_tu_than_yem', 'quan_ao_phu_ong',
+        'thay_boi_kinh_den', 'trang_nguyen_ao_mao', 'co_tam_ao_yem', 'linh_le_trai',
+      ]);
       const validHats = new Set(['khan_xep', 'non_la', 'mu_canh_chuon', 'khan_mo_qua', 'none']);
       const validBeards = new Set(['none', 'goatee', 'long_elder', 'mustache']);
-      const validProps = new Set(['none', 'bamboo_cane', 'paper_fan', 'scroll', 'water_pipe', 'coin_pouch']);
-      const validSceneProps = new Set(['none', 'elephant', 'pig', 'rooster', 'wooden_sign', 'tea_set', 'gold_bowl', 'stone_well']);
+      const validProps = new Set(['none', 'bamboo_cane', 'paper_fan', 'scroll', 'water_pipe', 'coin_pouch', 'paint_brush', 'carrying_pole']);
+      const validSceneProps = new Set([
+        'none', 'elephant', 'pig', 'rooster', 'cat', 'coconut_shell', 'royal_feast',
+        'bamboo_flute', 'magic_carambola', 'ox_cart', 'painting_scroll',
+        'wooden_sign', 'tea_set', 'gold_bowl', 'stone_well', 'custom_svg',
+      ]);
       const validVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
       const validCameras = new Set(['zoom-in', 'pan-left', 'pan-right', 'static-shake']);
       const validEmotions = new Set(['funny', 'proud', 'shocked', 'angry', 'whisper', 'laugh']);
@@ -416,52 +653,153 @@ NHIỆM VỤ BẮT BUỘC:
       const validTimes = new Set(['morning', 'noon', 'sunset', 'evening']);
 
       const primarySettingId = validSettings.has(parsed.primarySettingId) ? parsed.primarySettingId : 'banyan_yard';
+      const savedAssetMap = new Map<string, any>();
+      if (Array.isArray(savedAssets)) {
+        for (const a of savedAssets) {
+          if (a?.name && a?.svgMarkup) {
+            savedAssetMap.set(`${a.kind}:${String(a.name).toLowerCase().trim()}`, a.svgMarkup);
+          }
+        }
+      }
 
-      const characters = (parsed.characters ?? []).map((c: any, idx: number) => ({
-        id: c.id || `char_${idx + 1}`,
-        name: c.name || `Nhân vật ${idx + 1}`,
-        role: c.role || 'Nhân vật dân gian',
-        gender: c.gender === 'female' ? 'female' : 'male',
-        ageGroup: ['young', 'adult', 'elder'].includes(c.ageGroup) ? c.ageGroup : 'adult',
-        skinTone: typeof c.skinTone === 'string' && c.skinTone.startsWith('#') ? c.skinTone : '#F0C29C',
-        outfitStyle: validOutfits.has(c.outfitStyle) ? c.outfitStyle : 'ao_nau_nong_dan',
-        outfitColor: typeof c.outfitColor === 'string' && c.outfitColor.startsWith('#') ? c.outfitColor : '#6B4226',
-        accentColor: typeof c.accentColor === 'string' && c.accentColor.startsWith('#') ? c.accentColor : '#C81E1E',
-        hatStyle: validHats.has(c.hatStyle) ? c.hatStyle : 'none',
-        beardStyle: validBeards.has(c.beardStyle) ? c.beardStyle : 'none',
-        hasDarkGlasses: Boolean(c.hasDarkGlasses),
-        prop: validProps.has(c.prop) ? c.prop : 'none',
-        heightScale: typeof c.heightScale === 'number' ? Math.max(0.85, Math.min(1.1, c.heightScale)) : 1.0,
-        personality: c.personality || 'Hài hước, chân chất',
-        northernTrait: c.northernTrait || 'Ấy thế mà...',
-        voiceName: validVoices.has(c.voiceName) ? c.voiceName : (c.gender === 'female' ? 'Kore' : 'Puck'),
-        voiceStylePrompt: c.voiceStylePrompt || 'Expressive Northern Vietnamese folk character voice, comedic timing',
-      }));
+      const characters = await Promise.all(
+        (parsed.characters ?? [])
+          .filter((c: any) => String(c.id || '').toLowerCase() !== 'narrator')
+          .map(async (c: any, idx: number) => {
+          const nameAndRole = `${c.name || ''} ${c.role || ''}`.toLowerCase();
+          let form = validForms.has(c.characterForm) ? c.characterForm : 'human';
+          if (/\b(ông bụt|bụt|tiên ông)\b/.test(nameAndRole)) {
+            form = 'ong_but';
+          } else if (/\b(cô tiên|bà tiên|tiên nữ|nàng tiên)\b/.test(nameAndRole)) {
+            form = 'co_tien';
+          }
+
+          const isChildName = /(\bcậu bé\b|\bcô bé\b|\bchú bé\b|\bthằng bé\b|\bcon bé\b|\bem bé\b|\bnhóc\b)/.test(nameAndRole);
+          const ageGroup = isChildName
+            ? 'child'
+            : ['child', 'young', 'adult', 'elder'].includes(c.ageGroup)
+            ? c.ageGroup
+            : 'adult';
+
+          const isFemaleHint =
+            form === 'co_tien' ||
+            c.gender === 'female' ||
+            c.outfitStyle === 'ao_tu_than_yem' ||
+            c.outfitStyle === 'co_tam_ao_yem' ||
+            /(\bcô bé\b|\bcô gái\b|\bcô út\b|\bcon bé\b|\bthiếu nữ\b|\bbà \b|\bmẹ \b|\bnàng \b|\bcông chúa\b|\bchị \b|\bcô tấm\b)/.test(nameAndRole);
+          const gender: 'male' | 'female' = form === 'ong_but' ? 'male' : isFemaleHint ? 'female' : 'male';
+
+          let rawHeight = typeof c.heightScale === 'number' ? c.heightScale : ageGroup === 'child' ? 0.68 : 1.0;
+          if (ageGroup === 'child') {
+            rawHeight = Math.max(0.62, Math.min(0.72, rawHeight > 0.78 ? 0.68 : rawHeight));
+          } else {
+            rawHeight = Math.max(0.86, Math.min(1.1, rawHeight));
+          }
+
+          let customSvgMarkup: string | undefined;
+          let isAutoCreated = false;
+
+          if (form === 'custom_svg') {
+            const existingSvg = savedAssetMap.get(`character:${String(c.name || '').toLowerCase().trim()}`);
+            if (existingSvg) {
+              customSvgMarkup = existingSvg;
+            } else {
+              customSvgMarkup = await generateFolkSvgMarkup(
+                c.name || `Nhân vật ${idx + 1}`,
+                c.customVisualDescription || c.role || c.personality || c.name,
+                'character',
+                true
+              );
+              isAutoCreated = true;
+            }
+          }
+
+          return {
+            id: c.id || `char_${idx + 1}`,
+            name: c.name || `Nhân vật ${idx + 1}`,
+            role: c.role || 'Nhân vật dân gian',
+            characterForm: form,
+            customSvgMarkup,
+            isAutoCreated,
+            gender,
+            ageGroup,
+            skinTone: typeof c.skinTone === 'string' && c.skinTone.startsWith('#') ? c.skinTone : '#F0C29C',
+            outfitStyle: validOutfits.has(c.outfitStyle)
+              ? c.outfitStyle
+              : gender === 'female'
+              ? 'ao_tu_than_yem'
+              : 'ao_nau_nong_dan',
+            outfitColor: typeof c.outfitColor === 'string' && c.outfitColor.startsWith('#') ? c.outfitColor : '#6B4226',
+            accentColor: typeof c.accentColor === 'string' && c.accentColor.startsWith('#') ? c.accentColor : '#C81E1E',
+            hatStyle: validHats.has(c.hatStyle) ? c.hatStyle : 'none',
+            beardStyle: gender === 'female' || ageGroup === 'child' ? 'none' : validBeards.has(c.beardStyle) ? c.beardStyle : 'none',
+            hasDarkGlasses: Boolean(c.hasDarkGlasses),
+            prop: validProps.has(c.prop) ? c.prop : 'none',
+            heightScale: rawHeight,
+            personality: c.personality || 'Hài hước, chân chất',
+            northernTrait: c.northernTrait || 'Ấy thế mà...',
+            voiceName: validVoices.has(c.voiceName) ? c.voiceName : gender === 'female' ? 'Kore' : 'Puck',
+            voiceStylePrompt: c.voiceStylePrompt || 'Expressive Northern Vietnamese folk character voice, comedic timing',
+          };
+        })
+      );
 
       const charIds = characters.map((c: any) => c.id);
+      const customPropPromiseCache = new Map<string, Promise<string>>();
 
-      const segments = (parsed.segments ?? []).map((s: any, idx: number) => ({
-        id: s.id || `seg_${idx + 1}`,
-        index: idx + 1,
-        beatLabel: s.beatLabel || `Phân đoạn ${idx + 1}`,
-        settingId: validSettings.has(s.settingId) ? s.settingId : primarySettingId,
-        timeOfDay: validTimes.has(s.timeOfDay) ? s.timeOfDay : 'morning',
-        sceneProp: validSceneProps.has(s.sceneProp) ? s.sceneProp : 'none',
-        cameraMotion: validCameras.has(s.cameraMotion) ? s.cameraMotion : 'zoom-in',
-        ttsStatus: 'idle',
-        lines: (s.lines ?? []).map((l: any, lIdx: number) => ({
-          id: l.id || `line_${idx + 1}_${lIdx + 1}`,
-          speakerId: l.speakerId || 'narrator',
-          speakerName: l.speakerName || 'Người Kể Chuyện',
-          text: l.text || '',
-          subtitleText: (l.subtitleText || l.text || '').replace(/<[^>]+>/g, '').trim(),
-          emotion: validEmotions.has(l.emotion) ? l.emotion : 'funny',
-          action: validActions.has(l.action) ? l.action : 'talking',
-          characterIdsOnScreen: Array.isArray(l.characterIdsOnScreen) && l.characterIdsOnScreen.length > 0
-            ? l.characterIdsOnScreen.filter((cid: string) => charIds.includes(cid))
-            : charIds.slice(0, 2),
-        })),
-      }));
+      const segments = await Promise.all(
+        (parsed.segments ?? []).map(async (s: any, idx: number) => {
+          const propId = validSceneProps.has(s.sceneProp) ? s.sceneProp : 'none';
+          let customPropSvg: string | undefined;
+          const customPropName = s.customPropName || undefined;
+
+          if (propId === 'custom_svg') {
+            const propKey = String(customPropName || s.customPropDescription || 'custom_prop').toLowerCase().trim();
+            const fromSaved = savedAssetMap.get(`prop:${propKey}`);
+            if (fromSaved) {
+              customPropSvg = fromSaved;
+            } else {
+              let pending = customPropPromiseCache.get(propKey);
+              if (!pending) {
+                pending = generateFolkSvgMarkup(
+                  customPropName || 'Đạo cụ dân gian',
+                  s.customPropDescription || customPropName || 'Traditional Vietnamese folk prop',
+                  'prop',
+                  true
+                );
+                customPropPromiseCache.set(propKey, pending);
+              }
+              customPropSvg = await pending;
+            }
+          }
+
+          return {
+            id: s.id || `seg_${idx + 1}`,
+            index: idx + 1,
+            beatLabel: s.beatLabel || `Phân đoạn ${idx + 1}`,
+            settingId: validSettings.has(s.settingId) ? s.settingId : primarySettingId,
+            timeOfDay: validTimes.has(s.timeOfDay) ? s.timeOfDay : 'morning',
+            sceneProp: propId,
+            customPropName,
+            customPropSvg,
+            cameraMotion: validCameras.has(s.cameraMotion) ? s.cameraMotion : 'zoom-in',
+            ttsStatus: 'idle',
+            lines: (s.lines ?? []).map((l: any, lIdx: number) => ({
+              id: l.id || `line_${idx + 1}_${lIdx + 1}`,
+              speakerId: l.speakerId || 'narrator',
+              speakerName: l.speakerName || 'Người Kể Chuyện',
+              text: l.text || '',
+              subtitleText: (l.subtitleText || l.text || '').replace(/<[^>]+>/g, '').trim(),
+              emotion: validEmotions.has(l.emotion) ? l.emotion : 'funny',
+              action: validActions.has(l.action) ? l.action : 'talking',
+              characterIdsOnScreen:
+                Array.isArray(l.characterIdsOnScreen) && l.characterIdsOnScreen.length > 0
+                  ? l.characterIdsOnScreen.filter((cid: string) => charIds.includes(cid))
+                  : charIds.slice(0, 2),
+            })),
+          };
+        })
+      );
 
       const project = {
         id: crypto.randomUUID(),
@@ -472,6 +810,7 @@ NHIỆM VỤ BẮT BUỘC:
         visualThemeName: parsed.visualThemeName || 'Hoạt Hình Dân Gian Bắc Bộ',
         narratorVoiceName: validVoices.has(narratorVoiceName) ? narratorVoiceName : 'Charon',
         narratorStyle: parsed.narratorStyle || 'Giọng kể chuyện miền Bắc ấm áp, dí dỏm, nhấn nhá duyên dáng',
+        targetDurationSec: clampedDuration,
         includeFolkMusic: true,
         folkMusicVolume: 0.22,
         primarySettingId,
@@ -583,14 +922,31 @@ NHIỆM VỤ BẮT BUỘC:
       let response;
 
       if (speakerIds.length <= 1) {
-        try {
-          response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-tts'), 3);
-        } catch (primaryTtsErr) {
-          if (isTransientError(primaryTtsErr)) {
-            console.warn('gemini-3.8-flash-tts busy, falling back to gemini-3.8-flash-lite-tts');
+        if (!isModelCoolingDown('gemini-3.8-flash-tts')) {
+          try {
+            response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-tts'), 2);
+          } catch (primaryTtsErr) {
+            if (isDailyQuotaExhausted(primaryTtsErr)) {
+              markModelQuotaExhausted('gemini-3.8-flash-tts');
+            }
+            if (shouldFallbackModel(primaryTtsErr) && !isModelCoolingDown('gemini-3.8-flash-lite-tts')) {
+              console.warn('gemini-3.8-flash-tts unavailable, falling back to gemini-3.8-flash-lite-tts');
+              try {
+                response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
+              } catch (liteErr) {
+                if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
+                throw liteErr;
+              }
+            } else {
+              throw primaryTtsErr;
+            }
+          }
+        } else {
+          try {
             response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-          } else {
-            throw primaryTtsErr;
+          } catch (liteErr) {
+            if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
+            throw liteErr;
           }
         }
       } else {
@@ -619,47 +975,64 @@ NHIỆM VỤ BẮT BUỘC:
           };
         });
 
-        try {
-          response = await callWithRetry(
-            () =>
-              ttsAi.models.generateContent({
-                model: 'gemini-3.8-flash-tts',
-                contents: [
-                  {
-                    role: 'user',
-                    parts,
-                  },
-                ],
-                config: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    multiSpeakerVoiceConfig: {
-                      speakerVoiceConfigs: [
-                        {
-                          speaker: primaryLabel,
-                          voiceConfig: {
-                            prebuiltVoiceConfig: { voiceName: primaryVoice },
+        if (!isModelCoolingDown('gemini-3.8-flash-tts')) {
+          try {
+            response = await callWithRetry(
+              () =>
+                ttsAi.models.generateContent({
+                  model: 'gemini-3.8-flash-tts',
+                  contents: [
+                    {
+                      role: 'user',
+                      parts,
+                    },
+                  ],
+                  config: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      multiSpeakerVoiceConfig: {
+                        speakerVoiceConfigs: [
+                          {
+                            speaker: primaryLabel,
+                            voiceConfig: {
+                              prebuiltVoiceConfig: { voiceName: primaryVoice },
+                            },
                           },
-                        },
-                        {
-                          speaker: secondaryLabel,
-                          voiceConfig: {
-                            prebuiltVoiceConfig: { voiceName: secondaryVoice },
+                          {
+                            speaker: secondaryLabel,
+                            voiceConfig: {
+                              prebuiltVoiceConfig: { voiceName: secondaryVoice },
+                            },
                           },
-                        },
-                      ],
+                        ],
+                      },
                     },
                   },
-                },
-              }),
-            3
-          );
-        } catch (multiErr) {
-          if (isTransientError(multiErr)) {
-            console.warn('Multi-speaker TTS busy, falling back to single-speaker gemini-3.8-flash-lite-tts');
+                }),
+              2
+            );
+          } catch (multiErr) {
+            if (isDailyQuotaExhausted(multiErr)) {
+              markModelQuotaExhausted('gemini-3.8-flash-tts');
+            }
+            if (shouldFallbackModel(multiErr)) {
+              console.warn('Multi-speaker TTS unavailable, falling back to single-speaker gemini-3.8-flash-lite-tts');
+              try {
+                response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
+              } catch (liteErr) {
+                if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
+                throw liteErr;
+              }
+            } else {
+              throw multiErr;
+            }
+          }
+        } else {
+          try {
             response = await callWithRetry(() => runSingleSpeakerTts('gemini-3.8-flash-lite-tts'), 2);
-          } else {
-            throw multiErr;
+          } catch (liteErr) {
+            if (isDailyQuotaExhausted(liteErr)) markModelQuotaExhausted('gemini-3.8-flash-lite-tts');
+            throw liteErr;
           }
         }
       }
@@ -832,6 +1205,17 @@ NHIỆM VỤ BẮT BUỘC:
       fs.rmSync(job.dir, { recursive: true, force: true });
       res.status(500).json({ error: 'Lỗi nén video MP4 bằng FFmpeg.' });
     }
+  });
+
+  // Ensure /api/* routes never fall through to Vite HTML fallback or Express HTML errors
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Không tìm thấy API endpoint.' });
+  });
+
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('API middleware error:', err);
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err?.message || 'Lỗi xử lý yêu cầu API.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {

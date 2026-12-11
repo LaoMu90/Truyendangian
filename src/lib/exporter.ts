@@ -1,10 +1,12 @@
 import type { StoryProject } from '../types/studio';
 import {
+  preloadProjectCustomAssets,
   preloadSettingImages,
   renderShortsFrame,
   SHORTS_HEIGHT,
   SHORTS_WIDTH,
 } from './renderer';
+import { fetchJsonSafe } from './safeFetch';
 import { buildTimeline, getSegmentDurationSec } from './srt';
 
 export interface ExportProgressState {
@@ -18,9 +20,9 @@ export async function exportProjectToMp4(
   onProgress: (state: ExportProgressState) => void
 ): Promise<void> {
   const fps = 24;
-  onProgress({ phase: 'preparing', percent: 4, message: 'Đang chuẩn bị hình nền và âm thanh...' });
+  onProgress({ phase: 'preparing', percent: 4, message: 'Đang chuẩn bị hình nền, nhân vật và âm thanh...' });
 
-  await preloadSettingImages();
+  await Promise.all([preloadSettingImages(), preloadProjectCustomAssets(project)]);
   if (document.fonts && document.fonts.ready) {
     await document.fonts.ready;
   }
@@ -33,7 +35,11 @@ export async function exportProjectToMp4(
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '');
 
-  const startRes = await fetch('/api/export/start', {
+  const { jobId, totalFrames, totalDurationSec } = await fetchJsonSafe<{
+    jobId: string;
+    totalFrames: number;
+    totalDurationSec: number;
+  }>('/api/export/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -48,13 +54,6 @@ export async function exportProjectToMp4(
       })),
     }),
   });
-
-  if (!startRes.ok) {
-    const err = await startRes.json().catch(() => ({}));
-    throw new Error(err.error || 'Không thể bắt đầu quá trình xuất video.');
-  }
-
-  const { jobId, totalFrames, totalDurationSec } = await startRes.json();
 
   const canvas = document.createElement('canvas');
   canvas.width = SHORTS_WIDTH;
@@ -73,7 +72,7 @@ export async function exportProjectToMp4(
     frameBuffer.push(dataUrl);
 
     if (frameBuffer.length >= batchSize || i === totalFrames - 1) {
-      const chunkRes = await fetch('/api/export/chunk', {
+      await fetchJsonSafe('/api/export/chunk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -82,10 +81,6 @@ export async function exportProjectToMp4(
           frames: frameBuffer,
         }),
       });
-      if (!chunkRes.ok) {
-        const err = await chunkRes.json().catch(() => ({}));
-        throw new Error(err.error || 'Lỗi truyền khung hình lên máy chủ.');
-      }
       batchStartIndex += frameBuffer.length;
       frameBuffer = [];
 
@@ -112,9 +107,19 @@ export async function exportProjectToMp4(
     body: JSON.stringify({ jobId }),
   });
 
-  if (!finalizeRes.ok) {
-    const err = await finalizeRes.json().catch(() => ({}));
-    throw new Error(err.error || 'Không thể hoàn tất file MP4.');
+  const contentType = finalizeRes.headers.get('content-type') || '';
+  if (!finalizeRes.ok || contentType.includes('text/html') || contentType.includes('application/json')) {
+    const rawText = await finalizeRes.text().catch(() => '');
+    if (rawText.trim().startsWith('<')) {
+      throw new Error(`Máy chủ tạm thời gián đoạn khi xuất MP4 (${finalizeRes.status}). Vui lòng thử lại.`);
+    }
+    try {
+      const parsed = rawText ? JSON.parse(rawText) : {};
+      throw new Error(parsed.error || 'Không thể hoàn tất file MP4.');
+    } catch (e) {
+      if (e instanceof Error && e.message) throw e;
+      throw new Error('Không thể hoàn tất file MP4.');
+    }
   }
 
   const mp4Blob = await finalizeRes.blob();

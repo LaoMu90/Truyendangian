@@ -6,7 +6,15 @@ import { SkillBlueprintView, YouTubePublishView } from './components/SkillBluepr
 import { StoryboardEditor } from './components/StoryboardEditor';
 import { StoryInputPanel } from './components/StoryInputPanel';
 import { exportProjectToMp4, type ExportProgressState } from './lib/exporter';
-import type { CharacterDNA, StoryProject, StorySegment, VoiceName } from './types/studio';
+import { fetchJsonSafe } from './lib/safeFetch';
+import type {
+  CharacterDNA,
+  CustomAssetItem,
+  PacingMode,
+  StoryProject,
+  StorySegment,
+  VoiceName,
+} from './types/studio';
 
 const INITIAL_DEMO_PROJECT: StoryProject = {
   id: 'demo-thay-boi-xem-voi',
@@ -25,6 +33,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       id: 'char_1',
       name: 'Thầy Bói Cả',
       role: 'Thầy sờ vòi',
+      characterForm: 'human',
       gender: 'male',
       ageGroup: 'elder',
       skinTone: '#EDC39C',
@@ -45,6 +54,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       id: 'char_2',
       name: 'Thầy Bói Hai',
       role: 'Thầy sờ ngà',
+      characterForm: 'human',
       gender: 'male',
       ageGroup: 'adult',
       skinTone: '#E8B88C',
@@ -65,6 +75,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       id: 'char_3',
       name: 'Thầy Bói Út',
       role: 'Thầy sờ đuôi',
+      characterForm: 'human',
       gender: 'male',
       ageGroup: 'young',
       skinTone: '#F1C9A5',
@@ -181,12 +192,24 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
 };
 
 const STORAGE_KEY = 'lang_cuoi_shorts_draft_v1';
+const CUSTOM_ASSETS_KEY = 'lang_cuoi_custom_assets_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>('storyboard');
   const [titleOrText, setTitleOrText] = useState('Thầy bói xem voi');
   const [narratorVoice, setNarratorVoice] = useState<VoiceName>('Charon');
-  const [pacingMode, setPacingMode] = useState<'fast_shorts' | 'classic_folk'>('fast_shorts');
+  const [pacingMode, setPacingMode] = useState<PacingMode>('fast_shorts');
+  const [targetDurationSec, setTargetDurationSec] = useState<number>(35);
+
+  const [customAssets, setCustomAssets] = useState<CustomAssetItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(CUSTOM_ASSETS_KEY);
+      if (saved) return JSON.parse(saved) as CustomAssetItem[];
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
 
   const [project, setProject] = useState<StoryProject | null>(() => {
     try {
@@ -211,6 +234,15 @@ export default function App() {
     percent: 0,
     message: '',
   });
+
+  // Save custom asset library to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_ASSETS_KEY, JSON.stringify(customAssets));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [customAssets]);
 
   // Save lightweight draft metadata to localStorage (omitting bulky audio blobs if needed)
   useEffect(() => {
@@ -249,7 +281,11 @@ export default function App() {
     );
 
     try {
-      const res = await fetch('/api/tts/segment', {
+      const data = await fetchJsonSafe<{
+        audioBase64: string;
+        audioMimeType: string;
+        durationSec: number;
+      }>('/api/tts/segment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -259,10 +295,6 @@ export default function App() {
           characters: targetProject.characters,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Lỗi tạo giọng lồng tiếng.');
-      }
 
       setProject((prev) =>
         prev
@@ -316,21 +348,65 @@ export default function App() {
     setIsGeneratingStory(true);
 
     try {
-      const res = await fetch('/api/story/generate', {
+      const data = await fetchJsonSafe<{ project: StoryProject }>('/api/story/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           titleOrText: titleOrText.trim(),
           narratorVoiceName: narratorVoice,
           pacingMode,
+          targetDurationSec,
+          savedAssets: customAssets.map((a) => ({
+            kind: a.kind,
+            name: a.name,
+            svgMarkup: a.svgMarkup,
+          })),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể dựng kịch bản.');
-      }
 
       const generatedProject: StoryProject = data.project;
+
+      // Automatically save any newly synthesized custom characters/props into the persistent library
+      const newlyDiscovered: CustomAssetItem[] = [];
+      for (const ch of generatedProject.characters) {
+        if (ch.isAutoCreated && ch.customSvgMarkup) {
+          const exists = customAssets.some(
+            (a) => a.kind === 'character' && a.name.toLowerCase().trim() === ch.name.toLowerCase().trim()
+          );
+          if (!exists) {
+            newlyDiscovered.push({
+              id: `asset_char_${Date.now()}_${ch.id}`,
+              kind: 'character',
+              name: ch.name,
+              description: ch.role,
+              svgMarkup: ch.customSvgMarkup,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+      for (const seg of generatedProject.segments) {
+        if (seg.sceneProp === 'custom_svg' && seg.customPropSvg && seg.customPropName) {
+          const propName = seg.customPropName.trim();
+          const exists =
+            customAssets.some((a) => a.kind === 'prop' && a.name.toLowerCase().trim() === propName.toLowerCase()) ||
+            newlyDiscovered.some((a) => a.kind === 'prop' && a.name.toLowerCase().trim() === propName.toLowerCase());
+          if (!exists) {
+            newlyDiscovered.push({
+              id: `asset_prop_${Date.now()}_${seg.id}`,
+              kind: 'prop',
+              name: propName,
+              description: `Đạo cụ truyện ${generatedProject.storyTitle}`,
+              svgMarkup: seg.customPropSvg,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+      if (newlyDiscovered.length > 0) {
+        setCustomAssets((prev) => [...newlyDiscovered, ...prev]);
+      }
+
       setProject(generatedProject);
       setActiveSegmentId(generatedProject.segments[0]?.id ?? null);
       setActiveTab('storyboard');
@@ -421,18 +497,21 @@ export default function App() {
           for (let i = 0; i < updatedSegs.length; i++) {
             const seg = updatedSegs[i];
             if (!seg.audioBase64) {
-              const res = await fetch('/api/tts/segment', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  lines: seg.lines,
-                  narratorVoiceName: project.narratorVoiceName,
-                  narratorStyle: project.narratorStyle,
-                  characters: project.characters,
-                }),
-              });
-              if (res.ok) {
-                const d = await res.json();
+              try {
+                const d = await fetchJsonSafe<{
+                  audioBase64: string;
+                  audioMimeType: string;
+                  durationSec: number;
+                }>('/api/tts/segment', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    lines: seg.lines,
+                    narratorVoiceName: project.narratorVoiceName,
+                    narratorStyle: project.narratorStyle,
+                    characters: project.characters,
+                  }),
+                });
                 updatedSegs[i] = {
                   ...seg,
                   audioBase64: d.audioBase64,
@@ -440,6 +519,8 @@ export default function App() {
                   audioDurationSec: d.durationSec,
                   ttsStatus: 'ready',
                 };
+              } catch {
+                // Keep segment unvoiced if TTS fails here; export still proceeds with fallback duration
               }
             }
           }
@@ -485,7 +566,25 @@ export default function App() {
             narratorVoice={narratorVoice}
             onNarratorVoiceChange={setNarratorVoice}
             pacingMode={pacingMode}
-            onPacingModeChange={setPacingMode}
+            targetDurationSec={targetDurationSec}
+            onSelectDurationPreset={(mode, sec) => {
+              setPacingMode(mode);
+              setTargetDurationSec(sec);
+            }}
+            onTargetDurationChange={(sec) => {
+              setTargetDurationSec(sec);
+              setPacingMode(
+                sec <= 42
+                  ? 'fast_shorts'
+                  : sec <= 65
+                  ? 'classic_folk'
+                  : sec <= 100
+                  ? 'extended_shorts'
+                  : sec <= 140
+                  ? 'long_story'
+                  : 'full_3min'
+              );
+            }}
             isGeneratingStory={isGeneratingStory}
             isGeneratingAudio={isGeneratingAudio}
             onProduceFull={handleProduceFull}
@@ -511,7 +610,12 @@ export default function App() {
             {activeTab === 'characters' && (
               <CharacterBibleView
                 characters={project?.characters ?? []}
+                customAssets={customAssets}
                 onUpdateCharacter={handleUpdateCharacter}
+                onAddCustomAsset={(asset) => setCustomAssets((prev) => [asset, ...prev])}
+                onRemoveCustomAsset={(assetId) =>
+                  setCustomAssets((prev) => prev.filter((a) => a.id !== assetId))
+                }
               />
             )}
 

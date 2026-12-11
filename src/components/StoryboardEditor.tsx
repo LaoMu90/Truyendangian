@@ -1,5 +1,5 @@
 import { Loader2, RefreshCw, Volume2 } from 'lucide-react';
-import { SETTING_ASSETS } from '../lib/presets';
+import { SCENE_PROP_CATALOG, SETTING_ASSETS } from '../lib/presets';
 import { getSegmentDurationSec } from '../lib/srt';
 import type {
   CameraMotion,
@@ -182,14 +182,13 @@ export function StoryboardEditor({
                     }
                     className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800"
                   >
-                    <option value="none">Không có</option>
-                    <option value="elephant">Con voi</option>
-                    <option value="pig">Con lợn</option>
-                    <option value="rooster">Con gà trống</option>
-                    <option value="wooden_sign">Biển gỗ bán cá</option>
-                    <option value="tea_set">Bộ ấm chén nước chè</option>
-                    <option value="gold_bowl">Bát vàng</option>
-                    <option value="stone_well">Giếng đá</option>
+                    {Object.entries(SCENE_PROP_CATALOG).map(([propId, propLabel]) => (
+                      <option key={propId} value={propId}>
+                        {propId === 'custom_svg' && seg.customPropName
+                          ? `${seg.customPropName} (AI)`
+                          : propLabel}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

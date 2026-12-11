@@ -7,12 +7,25 @@ export type SettingId =
 
 export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'evening';
 
+export type CharacterForm =
+  | 'human'
+  | 'ong_but'
+  | 'co_tien'
+  | 'coconut_shell'
+  | 'animal_cat'
+  | 'animal_dog'
+  | 'animal_frog'
+  | 'custom_svg';
+
 export type OutfitStyle =
   | 'ao_dai_khan_dong'
   | 'ao_nau_nong_dan'
   | 'ao_tu_than_yem'
   | 'quan_ao_phu_ong'
-  | 'thay_boi_kinh_den';
+  | 'thay_boi_kinh_den'
+  | 'trang_nguyen_ao_mao'
+  | 'co_tam_ao_yem'
+  | 'linh_le_trai';
 
 export type HatStyle =
   | 'khan_xep'
@@ -29,7 +42,9 @@ export type CharacterProp =
   | 'paper_fan'
   | 'scroll'
   | 'water_pipe'
-  | 'coin_pouch';
+  | 'coin_pouch'
+  | 'paint_brush'
+  | 'carrying_pole';
 
 export type ScenePropId =
   | 'none'
@@ -39,7 +54,15 @@ export type ScenePropId =
   | 'wooden_sign'
   | 'tea_set'
   | 'gold_bowl'
-  | 'stone_well';
+  | 'stone_well'
+  | 'cat'
+  | 'coconut_shell'
+  | 'royal_feast'
+  | 'bamboo_flute'
+  | 'magic_carambola'
+  | 'ox_cart'
+  | 'painting_scroll'
+  | 'custom_svg';
 
 export type VoiceName = 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
 
@@ -49,12 +72,22 @@ export type ActionType = 'talking' | 'pointing' | 'walking' | 'laughing' | 'thin
 
 export type CameraMotion = 'zoom-in' | 'pan-left' | 'pan-right' | 'static-shake';
 
+export type PacingMode =
+  | 'fast_shorts'
+  | 'classic_folk'
+  | 'extended_shorts'
+  | 'long_story'
+  | 'full_3min';
+
 export interface CharacterDNA {
   id: string;
   name: string;
   role: string;
+  characterForm: CharacterForm;
+  customSvgMarkup?: string;
+  isAutoCreated?: boolean;
   gender: 'male' | 'female';
-  ageGroup: 'young' | 'adult' | 'elder';
+  ageGroup: 'child' | 'young' | 'adult' | 'elder';
   skinTone: string;
   outfitStyle: OutfitStyle;
   outfitColor: string;
@@ -68,6 +101,16 @@ export interface CharacterDNA {
   northernTrait: string;
   voiceName: VoiceName;
   voiceStylePrompt: string;
+}
+
+export interface CustomAssetItem {
+  id: string;
+  kind: 'character' | 'prop';
+  name: string;
+  description: string;
+  svgMarkup: string;
+  characterTemplate?: Partial<CharacterDNA>;
+  createdAt: string;
 }
 
 export interface NarrationLine {
@@ -88,6 +131,8 @@ export interface StorySegment {
   settingId: SettingId;
   timeOfDay: TimeOfDay;
   sceneProp: ScenePropId;
+  customPropName?: string;
+  customPropSvg?: string;
   cameraMotion: CameraMotion;
   lines: NarrationLine[];
   audioBase64?: string;
@@ -113,6 +158,7 @@ export interface StoryProject {
   visualThemeName: string;
   narratorVoiceName: VoiceName;
   narratorStyle: string;
+  targetDurationSec?: number;
   includeFolkMusic: boolean;
   folkMusicVolume: number;
   characters: CharacterDNA[];
