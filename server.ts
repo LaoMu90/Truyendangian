@@ -4,20 +4,48 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
-import { ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import {
+  applyStoredApiConfigToEnv,
+  getApiConfigPublicView,
+  resetApiConfig,
+  sanitizeProtocol,
+  saveApiConfig,
+  type ApiProtocol,
+} from './server/apiConfig.ts';
+import {
+  OFFICIAL_GEMINI_BASE_URL,
+  cleanOptionalEnvValue,
+  createGeminiClient,
+  fetchAvailableModels,
   geminiKeyPool,
+  geminiTtsKeyPool,
+  generateTextSingleCall,
   isDailyQuotaExhausted,
+  isInvalidKeyError,
+  isNotFoundError,
   isRateLimitOrQuotaError,
   isTransientServerError,
+  loadGeminiApiKeys,
+  loadGeminiBaseUrl,
+  loadTtsApiKeys,
+  loadTtsBaseUrl,
+  normalizeBaseUrl,
+  resolveModelConfig,
+  shouldUseThinkingConfig,
 } from './server/geminiKeyPool.ts';
 
+// Load any UI-saved API configuration before handling requests
+applyStoredApiConfigToEnv();
+
 const execFileAsync = promisify(execFile);
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const __dirname =
+  typeof import.meta?.url === 'string' && import.meta.url
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd();
 
 interface WavInfo {
   sampleRate: number;
@@ -134,41 +162,95 @@ function shouldFallbackModel(err: unknown): boolean {
   );
 }
 
-function cleanSpokenLineText(raw: unknown): string {
+function isUnsupportedSchemaOrThinkingError(err: unknown): boolean {
+  const anyErr = err as { status?: number; code?: number } | null;
+  const raw = err instanceof Error ? err.message : String(err);
+  const is400 = anyErr?.status === 400 || anyErr?.code === 400 || raw.includes('400') || raw.includes('INVALID_ARGUMENT');
+  return (
+    is400 &&
+    (raw.includes('responseSchema') ||
+      raw.includes('response_schema') ||
+      raw.includes('thinkingConfig') ||
+      raw.includes('thinking_config') ||
+      raw.includes('thinkingLevel') ||
+      raw.includes('responseMimeType') ||
+      raw.includes('response_mime_type') ||
+      raw.includes('JSON mode') ||
+      raw.includes('Invalid JSON payload'))
+  );
+}
+
+function parseModelJson(raw: string): any {
+  const trimmed = raw.trim();
+  const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  try {
+    return JSON.parse(unfenced);
+  } catch {
+    const start = unfenced.indexOf('{');
+    const end = unfenced.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(unfenced.slice(start, end + 1));
+    }
+    throw new Error(`Model trả về dữ liệu không phải JSON hợp lệ: ${trimmed.slice(0, 200)}`);
+  }
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function cleanSpokenLineText(raw: unknown, speakerName?: string): string {
   if (typeof raw !== 'string') return '';
-  return raw
+  let text = raw
     .replace(
-      /^\s*(?:người kể (?:chuyện|truyện)|người dẫn chuyện|dẫn chuyện|người kể|narrator|nguoikechuyen|nhanvat_[a-z0-9_]+|speaker[_\s]?[a-z0-9]*)\s*[:\-–]\s*/i,
+      /^\s*(?:người kể (?:chuyện|truyện)|người dẫn chuyện|dẫn chuyện|dẫn truyện|người kể|narrator|nguoikechuyen|nhanvat_[a-z0-9_]+|char_[a-z0-9_]+|speaker[_\s]?[a-z0-9]*|alex|sam)\s*[:\-–]\s*/i,
       ''
     )
-    .replace(/\b(?:người kể (?:chuyện|truyện)|người dẫn chuyện)\s*[:\-–]\s*/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+    .replace(/\b(?:người kể (?:chuyện|truyện)|người dẫn chuyện|alex|sam)\s*:\s*/gi, '');
+
+  if (typeof speakerName === 'string' && speakerName.trim()) {
+    const escaped = escapeRegExp(speakerName.trim());
+    text = text.replace(new RegExp(`^\\s*${escaped}\\s*[:\\-–]\\s*`, 'i'), '');
+  }
+
+  return text.replace(/\s{2,}/g, ' ').trim();
 }
 
 function extractGeminiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   const { totalKeys } = geminiKeyPool.getPoolStats();
-  if (raw.includes('PERMISSION_DENIED') || raw.includes('403') || raw.includes('API_KEY_INVALID')) {
+  if (isInvalidKeyError(err)) {
     return {
       status: 403,
-      message: 'API Key chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra GEMINI_API_KEY trong Settings > Secrets.',
+      message: `API Key chưa hợp lệ hoặc bị từ chối quyền truy cập (401/403). Vui lòng kiểm tra lại API Key, Base URL và Giao thức API. Chi tiết: ${raw}`,
+    };
+  }
+  if (isNotFoundError(err)) {
+    return {
+      status: 404,
+      message: `Không tìm thấy model hoặc endpoint AI (404). Hãy thử chuyển Giao thức sang "OpenAI-compatible" hoặc bấm "Tải danh sách model" để chọn đúng tên model. Chi tiết: ${raw}`,
     };
   }
   if (isDailyQuotaExhausted(err) || isRateLimitOrQuotaError(err)) {
     const keyInfo =
       totalKeys > 1
         ? `Hệ thống đã tự động xoay vòng qua tất cả ${totalKeys} API Key dự phòng nhưng đều đang chạm giới hạn (429).`
-        : 'Hiện đang cấu hình 1 API Key và đã chạm giới hạn miễn phí (429). Bạn có thể thêm khóa dự phòng qua GEMINI_API_KEYS hoặc GEMINI_API_KEY_2 trong Settings > Secrets để tự động xoay vòng.';
+        : 'Hiện đang cấu hình 1 API Key và đã chạm giới hạn miễn phí (429). Bạn có thể thêm khóa dự phòng trong mục Cài đặt nâng cao để tự động xoay vòng.';
     return {
       status: 429,
-      message: `${keyInfo} Vui lòng đợi chu kỳ mới hoặc dùng API Key trả phí để tiếp tục không giới hạn.`,
+      message: `${keyInfo} Vui lòng đợi chu kỳ mới hoặc dùng API Key trả phí để tiếp tục.`,
+    };
+  }
+  if (raw.includes('model_temporarily_unavailable')) {
+    return {
+      status: 503,
+      message: `Model bạn chọn hiện đang tạm ngưng trên máy chủ bên thứ 3 (503). Hãy bấm "Tải danh sách model" trong phần Cấu hình API Key để chọn model đang hoạt động (ví dụ: gemini-4-hydrogen, gemini-3.8-flash, gpt-6.3-astra). Chi tiết: ${raw}`,
     };
   }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
     return {
       status: 503,
-      message: 'Máy chủ AI hiện đang có lưu lượng truy cập cao tạm thời (503). Vui lòng đợi vài giây rồi nhấn thử lại.',
+      message: `Máy chủ AI hiện đang quá tải hoặc model tạm thời không sẵn sàng (503). Chi tiết: ${raw}`,
     };
   }
   return {
@@ -177,12 +259,214 @@ function extractGeminiError(err: unknown): { status: number; message: string } {
   };
 }
 
+function buildConfigResponsePayload() {
+  const view = getApiConfigPublicView();
+  const models = resolveModelConfig();
+  return {
+    ...view,
+    effectivePrimaryModel: models.primaryModel,
+    effectiveFallbackModel: models.fallbackModel ?? '',
+    effectiveTtsModel: models.primaryTtsModel,
+    effectiveTtsFallbackModel: models.fallbackTtsModel ?? '',
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, ...geminiKeyPool.getPoolStats() });
+    const mainStats = geminiKeyPool.getPoolStats();
+    const ttsStats = geminiTtsKeyPool.getPoolStats();
+    res.json({
+      ok: true,
+      ...mainStats,
+      ttsTotalKeys: ttsStats.totalKeys,
+      ttsBaseUrl: ttsStats.baseUrl,
+    });
+  });
+
+  app.get('/api/settings/api-config', (_req, res) => {
+    res.json(buildConfigResponsePayload());
+  });
+
+  app.post('/api/settings/api-config', (req, res) => {
+    try {
+      const body = req.body ?? {};
+      saveApiConfig({
+        apiProtocol: typeof body.apiProtocol === 'string' ? sanitizeProtocol(body.apiProtocol) : undefined,
+        geminiApiKey: typeof body.geminiApiKey === 'string' ? body.geminiApiKey : undefined,
+        clearApiKey: Boolean(body.clearApiKey),
+        geminiApiKeys: typeof body.geminiApiKeys === 'string' ? body.geminiApiKeys : undefined,
+        clearBackupKeys: Boolean(body.clearBackupKeys),
+        baseUrl: typeof body.baseUrl === 'string' ? body.baseUrl : undefined,
+        model: typeof body.model === 'string' ? body.model : undefined,
+        fallbackModel: typeof body.fallbackModel === 'string' ? body.fallbackModel : undefined,
+        ttsApiKey: typeof body.ttsApiKey === 'string' ? body.ttsApiKey : undefined,
+        clearTtsApiKey: Boolean(body.clearTtsApiKey),
+        ttsBaseUrl: typeof body.ttsBaseUrl === 'string' ? body.ttsBaseUrl : undefined,
+        ttsModel: typeof body.ttsModel === 'string' ? body.ttsModel : undefined,
+        ttsFallbackModel: typeof body.ttsFallbackModel === 'string' ? body.ttsFallbackModel : undefined,
+        disableThinking: typeof body.disableThinking === 'boolean' ? body.disableThinking : undefined,
+      });
+      geminiKeyPool.resetClientsAndCooldowns();
+      geminiTtsKeyPool.resetClientsAndCooldowns();
+      res.json({ ok: true, ...buildConfigResponsePayload() });
+    } catch (err) {
+      console.error('Error saving API config:', err);
+      res.status(500).json({ error: 'Không thể lưu cấu hình API.' });
+    }
+  });
+
+  app.delete('/api/settings/api-config', (_req, res) => {
+    try {
+      resetApiConfig();
+      geminiKeyPool.resetClientsAndCooldowns();
+      geminiTtsKeyPool.resetClientsAndCooldowns();
+      res.json({ ok: true, ...buildConfigResponsePayload() });
+    } catch (err) {
+      console.error('Error resetting API config:', err);
+      res.status(500).json({ error: 'Không thể đặt lại cấu hình API.' });
+    }
+  });
+
+  app.post('/api/settings/models', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      const inputKey = cleanOptionalEnvValue(typeof body.geminiApiKey === 'string' ? body.geminiApiKey : undefined);
+      const savedKeys = loadGeminiApiKeys();
+      const apiKey = inputKey || savedKeys[0];
+      if (!apiKey) {
+        res.status(400).json({ ok: false, error: 'Vui lòng nhập API Key trước khi tải danh sách model.' });
+        return;
+      }
+
+      const baseUrl = typeof body.baseUrl === 'string' ? normalizeBaseUrl(body.baseUrl) : loadGeminiBaseUrl();
+      const apiProtocol: ApiProtocol =
+        typeof body.apiProtocol === 'string'
+          ? sanitizeProtocol(body.apiProtocol)
+          : sanitizeProtocol(process.env.GEMINI_API_PROTOCOL);
+
+      const result = await fetchAvailableModels({ apiKey, baseUrl, apiProtocol });
+      res.json({
+        ok: true,
+        models: result.models,
+        protocolUsed: result.protocolUsed,
+        endpointUsed: result.endpointUsed,
+      });
+    } catch (err) {
+      const { status, message } = extractGeminiError(err);
+      res.status(status).json({ ok: false, error: message });
+    }
+  });
+
+  app.post('/api/settings/test-connection', async (req, res) => {
+    const startedAt = Date.now();
+    try {
+      const body = req.body ?? {};
+      const mode = body.mode === 'tts' ? 'tts' : 'text';
+      const models = resolveModelConfig();
+
+      if (mode === 'tts') {
+        const inputTtsKey = cleanOptionalEnvValue(typeof body.ttsApiKey === 'string' ? body.ttsApiKey : undefined);
+        const inputMainKey = cleanOptionalEnvValue(typeof body.geminiApiKey === 'string' ? body.geminiApiKey : undefined);
+        const savedTtsKeys = loadTtsApiKeys();
+        const savedMainKeys = loadGeminiApiKeys();
+        const key = inputTtsKey || savedTtsKeys[0] || inputMainKey || savedMainKeys[0];
+        if (!key) {
+          res.status(400).json({ ok: false, error: 'Chưa có API Key để kiểm tra TTS.' });
+          return;
+        }
+
+        const inputTtsBase = typeof body.ttsBaseUrl === 'string' ? normalizeBaseUrl(body.ttsBaseUrl) : undefined;
+        const inputMainBase = typeof body.baseUrl === 'string' ? normalizeBaseUrl(body.baseUrl) : undefined;
+        const hasDedicatedTtsKey = Boolean(inputTtsKey || savedTtsKeys.length > 0);
+        // When using a dedicated Google AI Studio TTS key with blank ttsBaseUrl, connect directly to official Google
+        const resolvedTtsBase =
+          inputTtsBase ?? (hasDedicatedTtsKey ? undefined : inputMainBase ?? loadTtsBaseUrl());
+
+        const ttsModel =
+          cleanOptionalEnvValue(typeof body.ttsModel === 'string' ? body.ttsModel : undefined) ||
+          models.primaryTtsModel;
+
+        const ttsClient = createGeminiClient(key, resolvedTtsBase, true);
+        const ttsRes = await ttsClient.models.generateContent({
+          model: ttsModel,
+          contents: [{ role: 'user', parts: [{ text: 'Xin chào bà con làng cười.' }] }],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Charon' },
+              },
+            },
+          },
+        });
+
+        const hasAudio = Boolean(ttsRes.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data));
+        if (!hasAudio) {
+          res.status(502).json({
+            ok: false,
+            error: `Model ${ttsModel} phản hồi nhưng không trả về dữ liệu âm thanh AUDIO.`,
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          mode: 'tts',
+          model: ttsModel,
+          protocolUsed: 'gemini',
+          baseUrl: resolvedTtsBase ?? `${OFFICIAL_GEMINI_BASE_URL} (Mặc định Google)`,
+          latencyMs: Date.now() - startedAt,
+          replyPreview: 'Tạo mẫu âm thanh TTS thành công!',
+        });
+        return;
+      }
+
+      const inputKey = cleanOptionalEnvValue(typeof body.geminiApiKey === 'string' ? body.geminiApiKey : undefined);
+      const savedKeys = loadGeminiApiKeys();
+      const apiKey = inputKey || savedKeys[0];
+      if (!apiKey) {
+        res.status(400).json({ ok: false, error: 'Vui lòng nhập API Key trước khi kiểm tra kết nối.' });
+        return;
+      }
+
+      const baseUrl = typeof body.baseUrl === 'string' ? normalizeBaseUrl(body.baseUrl) : loadGeminiBaseUrl();
+      const model =
+        cleanOptionalEnvValue(typeof body.model === 'string' ? body.model : undefined) || models.primaryModel;
+      const apiProtocol: ApiProtocol =
+        typeof body.apiProtocol === 'string'
+          ? sanitizeProtocol(body.apiProtocol)
+          : sanitizeProtocol(process.env.GEMINI_API_PROTOCOL);
+
+      const testResult = await generateTextSingleCall({
+        apiKey,
+        baseUrl,
+        apiProtocol,
+        model,
+        prompt: 'Chỉ trả lời đúng 1 từ: OK',
+        maxTokens: 32,
+        timeoutMs: 25_000,
+      });
+
+      res.json({
+        ok: true,
+        mode: 'text',
+        model,
+        protocolUsed: testResult.protocolUsed,
+        baseUrl: testResult.endpointUsed,
+        latencyMs: Date.now() - startedAt,
+        replyPreview: (testResult.text || 'OK').slice(0, 120),
+      });
+    } catch (err) {
+      const { status, message } = extractGeminiError(err);
+      res.status(status).json({
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        error: message,
+      });
+    }
   });
 
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
@@ -212,47 +496,35 @@ Requirements:
 - Center the object cleanly inside x=20..220, y=20..240.
 - Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4" stroke-linejoin="round" stroke-linecap="round") and warm traditional folk colors.`;
 
+    const { primaryModel, fallbackModel } = resolveModelConfig();
+    const runSvgCall = (modelName: string) =>
+      geminiKeyPool.executeWithRotation(
+        modelName,
+        ({ apiKey }) =>
+          generateTextSingleCall({
+            apiKey,
+            baseUrl: loadGeminiBaseUrl(),
+            model: modelName,
+            prompt,
+            useThinking: shouldUseThinkingConfig(modelName),
+          }),
+        { maxTransientRetriesPerKey: 1 }
+      );
+
     let svgRes;
     try {
-      if (geminiKeyPool.hasReadyKey('gemini-4-hydrogen')) {
+      if (geminiKeyPool.hasReadyKey(primaryModel) || !fallbackModel) {
         try {
-          svgRes = await geminiKeyPool.executeWithRotation(
-            'gemini-4-hydrogen',
-            ({ ai }) =>
-              ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
-                contents: prompt,
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                },
-              }),
-            { maxTransientRetriesPerKey: 1 }
-          );
+          svgRes = await runSvgCall(primaryModel);
         } catch (err) {
-          if (shouldFallbackModel(err)) {
-            svgRes = await geminiKeyPool.executeWithRotation(
-              'gemini-3.5-flash-lite',
-              ({ ai }) =>
-                ai.models.generateContent({
-                  model: 'gemini-3.5-flash-lite',
-                  contents: prompt,
-                }),
-              { maxTransientRetriesPerKey: 1 }
-            );
+          if (fallbackModel && fallbackModel !== primaryModel && shouldFallbackModel(err)) {
+            svgRes = await runSvgCall(fallbackModel);
           } else {
             throw err;
           }
         }
       } else {
-        svgRes = await geminiKeyPool.executeWithRotation(
-          'gemini-3.5-flash-lite',
-          ({ ai }) =>
-            ai.models.generateContent({
-              model: 'gemini-3.5-flash-lite',
-              contents: prompt,
-            }),
-          { maxTransientRetriesPerKey: 1 }
-        );
+        svgRes = await runSvgCall(fallbackModel);
       }
 
       const raw = (svgRes.text ?? '').trim();
@@ -532,54 +804,69 @@ NHIỆM VỤ BẮT BUỘC:
 
       const storyPrompt = `Hãy xây dựng trọn bộ hồ sơ nhân vật, bối cảnh đồng nhất, kịch bản phân đoạn (${durationPlan.segRange}, mục tiêu thời lượng đọc ~${clampedDuration} giây với ${durationPlan.minWords}–${durationPlan.maxWords} từ), lời lồng tiếng giọng miền Bắc và metadata YouTube Shorts cho câu chuyện sau:\n\n${titleOrText.trim()}`;
 
-      let response;
-      if (geminiKeyPool.hasReadyKey('gemini-4-hydrogen')) {
+      const { primaryModel, fallbackModel } = resolveModelConfig();
+      const runStoryCall = async (modelName: string) => {
+        const useThinking = shouldUseThinkingConfig(modelName);
         try {
-          response = await geminiKeyPool.executeWithRotation(
-            'gemini-4-hydrogen',
-            ({ ai }) =>
-              ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
-                contents: storyPrompt,
-                config: {
-                  ...storyConfig,
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                },
+          return await geminiKeyPool.executeWithRotation(
+            modelName,
+            ({ apiKey }) =>
+              generateTextSingleCall({
+                apiKey,
+                baseUrl: loadGeminiBaseUrl(),
+                model: modelName,
+                systemInstruction,
+                prompt: storyPrompt,
+                geminiConfig: storyConfig,
+                expectJson: true,
+                jsonSchemaForPrompt: storyConfig.responseSchema,
+                useThinking,
+                timeoutMs: 120_000,
               }),
             { maxTransientRetriesPerKey: 2 }
           );
+        } catch (err) {
+          if (!isUnsupportedSchemaOrThinkingError(err)) {
+            throw err;
+          }
+          const plainJsonPrompt = `${storyPrompt}\n\nCHỈ TRẢ VỀ DUY NHẤT 1 JSON OBJECT HỢP LỆ (không thêm markdown \`\`\` hay lời giải thích), tuân thủ cấu trúc schema sau:\n${JSON.stringify(storyConfig.responseSchema)}`;
+          return await geminiKeyPool.executeWithRotation(
+            modelName,
+            ({ apiKey }) =>
+              generateTextSingleCall({
+                apiKey,
+                baseUrl: loadGeminiBaseUrl(),
+                model: modelName,
+                systemInstruction,
+                prompt: plainJsonPrompt,
+                geminiConfig: { systemInstruction },
+                expectJson: false,
+                useThinking: false,
+                timeoutMs: 120_000,
+              }),
+            { maxTransientRetriesPerKey: 2 }
+          );
+        }
+      };
+
+      let response;
+      if (geminiKeyPool.hasReadyKey(primaryModel) || !fallbackModel) {
+        try {
+          response = await runStoryCall(primaryModel);
         } catch (primaryErr) {
-          if (shouldFallbackModel(primaryErr)) {
-            console.log('Primary story model unavailable, falling back to gemini-3.5-flash-lite');
-            response = await geminiKeyPool.executeWithRotation(
-              'gemini-3.5-flash-lite',
-              ({ ai }) =>
-                ai.models.generateContent({
-                  model: 'gemini-3.5-flash-lite',
-                  contents: storyPrompt,
-                  config: storyConfig,
-                }),
-              { maxTransientRetriesPerKey: 2 }
-            );
+          if (fallbackModel && fallbackModel !== primaryModel && shouldFallbackModel(primaryErr)) {
+            console.log(`Primary story model (${primaryModel}) unavailable, falling back to ${fallbackModel}`);
+            response = await runStoryCall(fallbackModel);
           } else {
             throw primaryErr;
           }
         }
       } else {
-        response = await geminiKeyPool.executeWithRotation(
-          'gemini-3.5-flash-lite',
-          ({ ai }) =>
-            ai.models.generateContent({
-              model: 'gemini-3.5-flash-lite',
-              contents: storyPrompt,
-              config: storyConfig,
-            }),
-          { maxTransientRetriesPerKey: 2 }
-        );
+        response = await runStoryCall(fallbackModel);
       }
 
       const rawText = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(rawText);
+      const parsed = parseModelJson(rawText);
 
       // Sanitize enum values safely
       const validSettings = new Set([
@@ -756,13 +1043,17 @@ NHIỆM VỤ BẮT BUỘC:
             cameraMotion: validCameras.has(s.cameraMotion) ? s.cameraMotion : 'zoom-in',
             ttsStatus: 'idle',
             lines: (s.lines ?? []).map((l: any, lIdx: number) => {
-              const cleanedText = cleanSpokenLineText(l.text || '');
-              const cleanedSub = cleanSpokenLineText((l.subtitleText || cleanedText).replace(/<[^>]+>/g, ''));
               const sid = l.speakerId || 'narrator';
+              const resolvedSpeakerName = sid === 'narrator' ? 'Dẫn truyện' : l.speakerName || 'Nhân vật';
+              const cleanedText = cleanSpokenLineText(l.text || '', resolvedSpeakerName);
+              const cleanedSub = cleanSpokenLineText(
+                (l.subtitleText || cleanedText).replace(/<[^>]+>/g, ''),
+                resolvedSpeakerName
+              );
               return {
                 id: l.id || `line_${idx + 1}_${lIdx + 1}`,
                 speakerId: sid,
-                speakerName: sid === 'narrator' ? 'Dẫn truyện' : l.speakerName || 'Nhân vật',
+                speakerName: resolvedSpeakerName,
                 text: cleanedText,
                 subtitleText: cleanedSub,
                 emotion: validEmotions.has(l.emotion) ? l.emotion : 'funny',
@@ -823,15 +1114,6 @@ NHIỆM VỤ BẮT BUỘC:
         charMap.set(c.id, c);
       }
 
-      // Determine unique speakers in this segment
-      const speakerIds: string[] = [];
-      for (const line of lines) {
-        const sid = line.speakerId || 'narrator';
-        if (!speakerIds.includes(sid)) {
-          speakerIds.push(sid);
-        }
-      }
-
       const validVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
       const resolveVoice = (sid: string): string => {
         if (sid === 'narrator') {
@@ -863,13 +1145,54 @@ NHIỆM VỤ BẮT BUỘC:
         return `Authentic Northern Vietnamese (Hanoi accent) character voice for ${ch?.name || 'villager'}, ${emotionHint}, ${ch?.voiceStylePrompt || 'warm humorous folk tone'}.`;
       };
 
-      const runSingleSpeakerTts = async (modelName: string) => {
-        const sid = speakerIds[0] || 'narrator';
-        const voiceName = resolveVoice(sid);
-        const combinedText = lines.map((l: any) => cleanSpokenLineText(l.text)).filter(Boolean).join(' ');
-        const stylePrompt = resolveStyle(sid, lines[0]?.emotion);
+      const { primaryTtsModel, fallbackTtsModel } = resolveModelConfig();
 
-        return geminiKeyPool.executeWithRotation(
+      // Group consecutive lines by speaker so each turn is synthesized with pure single-speaker voiceConfig
+      // (zero "Alex:" / "Sam:" speaker prefixes in text, preventing TTS from ever reading speaker labels aloud).
+      interface SpeakerTurn {
+        speakerId: string;
+        voiceName: string;
+        text: string;
+        stylePrompt: string;
+      }
+
+      const turns: SpeakerTurn[] = [];
+      let prevSpeakerId: string | null = null;
+      let prevVoiceName: string | null = null;
+
+      for (const line of lines) {
+        const sid = line.speakerId || 'narrator';
+        const ch = charMap.get(sid);
+        const cleaned = cleanSpokenLineText(line.text, line.speakerName || ch?.name);
+        if (!cleaned) continue;
+
+        if (turns.length > 0 && turns[turns.length - 1].speakerId === sid) {
+          turns[turns.length - 1].text = `${turns[turns.length - 1].text} ${cleaned}`;
+          continue;
+        }
+
+        let voiceName = resolveVoice(sid);
+        if (prevSpeakerId && prevSpeakerId !== sid && voiceName === prevVoiceName) {
+          voiceName = prevVoiceName === 'Charon' ? 'Puck' : 'Charon';
+        }
+
+        turns.push({
+          speakerId: sid,
+          voiceName,
+          text: cleaned,
+          stylePrompt: resolveStyle(sid, line.emotion),
+        });
+        prevSpeakerId = sid;
+        prevVoiceName = voiceName;
+      }
+
+      if (turns.length === 0) {
+        res.status(400).json({ error: 'Lời thoại trống sau khi làm sạch văn bản.' });
+        return;
+      }
+
+      const synthesizeSingleTurn = async (modelName: string, turn: SpeakerTurn) => {
+        return geminiTtsKeyPool.executeWithRotation(
           modelName,
           ({ ttsAi }) =>
             ttsAi.models.generateContent({
@@ -879,9 +1202,9 @@ NHIỆM VỤ BẮT BUỘC:
                   role: 'user',
                   parts: [
                     {
-                      text: combinedText,
+                      text: turn.text,
                       speechMetadata: {
-                        style: stylePrompt,
+                        style: turn.stylePrompt,
                       },
                     },
                   ],
@@ -891,7 +1214,7 @@ NHIỆM VỤ BẮT BUỘC:
                 responseModalities: ['AUDIO'],
                 speechConfig: {
                   voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName },
+                    prebuiltVoiceConfig: { voiceName: turn.voiceName },
                   },
                 },
               },
@@ -900,119 +1223,105 @@ NHIỆM VỤ BẮT BUỘC:
         );
       };
 
-      let response;
+      const resamplePcm16Mono = (pcm: Buffer, fromRate: number, toRate: number): Buffer => {
+        if (fromRate === toRate || fromRate <= 0 || toRate <= 0) return pcm;
+        const inSamples = Math.floor(pcm.length / 2);
+        if (inSamples === 0) return pcm;
+        const outSamples = Math.max(1, Math.round((inSamples * toRate) / fromRate));
+        const out = Buffer.alloc(outSamples * 2);
+        const ratio = fromRate / toRate;
+        for (let i = 0; i < outSamples; i++) {
+          const srcPos = i * ratio;
+          const idx0 = Math.min(inSamples - 1, Math.floor(srcPos));
+          const idx1 = Math.min(inSamples - 1, idx0 + 1);
+          const frac = srcPos - idx0;
+          const s0 = pcm.readInt16LE(idx0 * 2);
+          const s1 = pcm.readInt16LE(idx1 * 2);
+          const sample = Math.max(-32768, Math.min(32767, Math.round(s0 + (s1 - s0) * frac)));
+          out.writeInt16LE(sample, i * 2);
+        }
+        return out;
+      };
 
-      if (speakerIds.length <= 1) {
-        if (geminiKeyPool.hasReadyKey('gemini-3.8-flash-tts')) {
+      let targetSampleRate = 24000;
+      let targetChannels = 1;
+      let targetBitsPerSample = 16;
+      const stitchedPcmChunks: Buffer[] = [];
+
+      for (let tIdx = 0; tIdx < turns.length; tIdx++) {
+        const turn = turns[tIdx];
+        let turnResponse;
+
+        if (geminiTtsKeyPool.hasReadyKey(primaryTtsModel) || !fallbackTtsModel) {
           try {
-            response = await runSingleSpeakerTts('gemini-3.8-flash-tts');
+            turnResponse = await synthesizeSingleTurn(primaryTtsModel, turn);
           } catch (primaryTtsErr) {
-            if (shouldFallbackModel(primaryTtsErr) && geminiKeyPool.hasReadyKey('gemini-3.8-flash-lite-tts')) {
-              console.log('gemini-3.8-flash-tts unavailable, falling back to gemini-3.8-flash-lite-tts');
-              response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
+            if (
+              fallbackTtsModel &&
+              fallbackTtsModel !== primaryTtsModel &&
+              shouldFallbackModel(primaryTtsErr) &&
+              geminiTtsKeyPool.hasReadyKey(fallbackTtsModel)
+            ) {
+              console.log(`${primaryTtsModel} unavailable, falling back to ${fallbackTtsModel}`);
+              turnResponse = await synthesizeSingleTurn(fallbackTtsModel, turn);
             } else {
               throw primaryTtsErr;
             }
           }
         } else {
-          response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
-        }
-      } else {
-        // Multi-speaker mode: use neutral speaker tags ('Alex'/'Sam') so TTS never reads 'NguoiKeChuyen' out loud
-        const primarySid = speakerIds[0];
-        const secondarySid = speakerIds[1];
-        const primaryLabel = 'Alex';
-        const secondaryLabel = 'Sam';
-
-        const primaryVoice = resolveVoice(primarySid);
-        let secondaryVoice = resolveVoice(secondarySid);
-        if (secondaryVoice === primaryVoice) {
-          secondaryVoice = primaryVoice === 'Charon' ? 'Puck' : 'Charon';
+          turnResponse = await synthesizeSingleTurn(fallbackTtsModel, turn);
         }
 
-        const parts = lines.map((l: any) => {
-          const sid = l.speakerId || 'narrator';
-          const usePrimary = sid === primarySid || (sid !== secondarySid && sid === 'narrator');
-          const speakerLabel = usePrimary ? primaryLabel : secondaryLabel;
-          const cleanText = cleanSpokenLineText(l.text);
-          return {
-            text: `${speakerLabel}: ${cleanText}`,
-            speechMetadata: {
-              speaker: speakerLabel,
-              style: resolveStyle(sid, l.emotion),
-            },
-          };
-        });
+        const audioPart = turnResponse.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
+        const base64Audio = audioPart?.inlineData?.data;
+        if (!base64Audio) {
+          res.status(502).json({ error: 'Không nhận được dữ liệu âm thanh từ mô hình TTS.' });
+          return;
+        }
 
-        if (geminiKeyPool.hasReadyKey('gemini-3.8-flash-tts')) {
-          try {
-            response = await geminiKeyPool.executeWithRotation(
-              'gemini-3.8-flash-tts',
-              ({ ttsAi }) =>
-                ttsAi.models.generateContent({
-                  model: 'gemini-3.8-flash-tts',
-                  contents: [
-                    {
-                      role: 'user',
-                      parts,
-                    },
-                  ],
-                  config: {
-                    responseModalities: ['AUDIO'],
-                    speechConfig: {
-                      multiSpeakerVoiceConfig: {
-                        speakerVoiceConfigs: [
-                          {
-                            speaker: primaryLabel,
-                            voiceConfig: {
-                              prebuiltVoiceConfig: { voiceName: primaryVoice },
-                            },
-                          },
-                          {
-                            speaker: secondaryLabel,
-                            voiceConfig: {
-                              prebuiltVoiceConfig: { voiceName: secondaryVoice },
-                            },
-                          },
-                        ],
-                      },
-                    },
-                  },
-                }),
-              { maxTransientRetriesPerKey: 2 }
-            );
-          } catch (multiErr) {
-            if (shouldFallbackModel(multiErr)) {
-              console.log('Multi-speaker TTS unavailable, falling back to single-speaker gemini-3.8-flash-lite-tts');
-              response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
-            } else {
-              throw multiErr;
-            }
-          }
+        const wavBuf = Buffer.from(base64Audio, 'base64');
+        const wavInfo = parseWavBuffer(wavBuf);
+
+        if (tIdx === 0) {
+          targetSampleRate = wavInfo.sampleRate;
+          targetChannels = wavInfo.channels;
+          targetBitsPerSample = wavInfo.bitsPerSample;
+          stitchedPcmChunks.push(wavInfo.pcmData);
         } else {
-          response = await runSingleSpeakerTts('gemini-3.8-flash-lite-tts');
+          const pauseSamples = Math.floor(targetSampleRate * 0.15);
+          const pauseBytes = pauseSamples * targetChannels * (targetBitsPerSample / 8);
+          stitchedPcmChunks.push(Buffer.alloc(pauseBytes));
+
+          const chunkPcm =
+            wavInfo.sampleRate !== targetSampleRate && wavInfo.channels === 1 && wavInfo.bitsPerSample === 16
+              ? resamplePcm16Mono(wavInfo.pcmData, wavInfo.sampleRate, targetSampleRate)
+              : wavInfo.pcmData;
+          stitchedPcmChunks.push(chunkPcm);
         }
       }
 
-      const audioPart = response.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
-      const base64Audio = audioPart?.inlineData?.data;
-      if (!base64Audio) {
-        res.status(502).json({ error: 'Không nhận được dữ liệu âm thanh từ mô hình TTS.' });
-        return;
-      }
+      const finalPcm = Buffer.concat(stitchedPcmChunks);
+      const bytesPerSec = targetSampleRate * targetChannels * (targetBitsPerSample / 8);
+      const totalDurationSec = bytesPerSec > 0 ? finalPcm.length / bytesPerSec : 2.5;
 
-      const wavBuf = Buffer.from(base64Audio, 'base64');
-      const wavInfo = parseWavBuffer(wavBuf);
-
-      // Re-wrap clean 24kHz WAV so client playback & export concatenation are 100% consistent
-      const cleanWav = buildWavFromPcm(wavInfo.pcmData, wavInfo.sampleRate, wavInfo.channels, wavInfo.bitsPerSample);
+      // Re-wrap clean WAV so client playback & export concatenation are 100% consistent
+      const cleanWav = buildWavFromPcm(finalPcm, targetSampleRate, targetChannels, targetBitsPerSample);
       res.json({
         audioBase64: cleanWav.toString('base64'),
         audioMimeType: 'audio/wav',
-        durationSec: Number(wavInfo.durationSec.toFixed(3)),
+        durationSec: Number(totalDurationSec.toFixed(3)),
       });
     } catch (err) {
       console.error('Error generating TTS:', err);
+      const hasCustomMainBase = Boolean(loadGeminiBaseUrl());
+      const hasDedicatedTtsKey = loadTtsApiKeys().length > 0;
+      if (hasCustomMainBase && !hasDedicatedTtsKey && isNotFoundError(err)) {
+        res.status(404).json({
+          error:
+            'Proxy bên thứ 3 hiện tại không hỗ trợ giọng đọc Gemini TTS. Hãy mở "Cấu hình API Key" → "Cài đặt nâng cao" và dán thêm 1 Google AI Studio API Key miễn phí vào ô "TTS API Key riêng".',
+        });
+        return;
+      }
       const { status, message } = extractGeminiError(err);
       res.status(status).json({ error: message });
     }
@@ -1118,9 +1427,20 @@ NHIỆM VỤ BẮT BUỘC:
       return;
     }
 
+    const appRoot = process.env.APP_ROOT ? path.resolve(process.env.APP_ROOT) : __dirname;
+    const resolveFfmpegBin = (): string => {
+      const envPath = process.env.FFMPEG_PATH?.trim();
+      if (envPath && fs.existsSync(envPath)) return envPath;
+      const winLocal = path.join(appRoot, 'bin', 'ffmpeg.exe');
+      if (fs.existsSync(winLocal)) return winLocal;
+      const unixLocal = path.join(appRoot, 'bin', 'ffmpeg');
+      if (fs.existsSync(unixLocal)) return unixLocal;
+      return 'ffmpeg';
+    };
+
     const outputPath = path.join(job.dir, 'output.mp4');
     try {
-      await execFileAsync('ffmpeg', [
+      await execFileAsync(resolveFfmpegBin(), [
         '-y',
         '-framerate',
         String(job.fps),
@@ -1183,17 +1503,51 @@ NHIỆM VỤ BẮT BUỘC:
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const appRoot = process.env.APP_ROOT ? path.resolve(process.env.APP_ROOT) : __dirname;
+    const distDir = path.resolve(appRoot, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Server listening on http://0.0.0.0:${port}`);
-  });
+  const openBrowserUrl = (url: string) => {
+    try {
+      if (process.platform === 'win32') {
+        spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+      } else if (process.platform === 'darwin') {
+        spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+      }
+    } catch {
+      // Ignore browser launch errors
+    }
+  };
+
+  const basePort = Number(process.env.PORT) || 3000;
+  const host = process.env.HOST || '0.0.0.0';
+
+  const listenWithRetry = (port: number, retriesLeft: number) => {
+    const server = app.listen(port, host, () => {
+      const localUrl = `http://localhost:${port}`;
+      console.log(`Server listening on http://${host}:${port}`);
+      console.log(`Mo trinh duyet tai: ${localUrl}`);
+      if (process.env.OPEN_BROWSER === 'true') {
+        openBrowserUrl(localUrl);
+      }
+    });
+    server.on('error', (err: any) => {
+      if (err?.code === 'EADDRINUSE' && retriesLeft > 0) {
+        console.log(`Port ${port} is busy, trying port ${port + 1}...`);
+        listenWithRetry(port + 1, retriesLeft - 1);
+      } else {
+        throw err;
+      }
+    });
+  };
+
+  listenWithRetry(basePort, 20);
 }
 
 startServer();
