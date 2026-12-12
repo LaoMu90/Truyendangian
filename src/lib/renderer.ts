@@ -64,32 +64,68 @@ export function preloadSettingImages(): Promise<void> {
 
 export function preloadProjectCustomAssets(project: StoryProject): Promise<void> {
   const svgs: string[] = [];
+  const bgUrls: string[] = [];
   for (const c of project.characters) {
     if (c.customSvgMarkup) svgs.push(c.customSvgMarkup);
   }
   for (const s of project.segments) {
     if (s.customPropSvg) svgs.push(s.customPropSvg);
+    if (s.customBackgroundUrl) bgUrls.push(s.customBackgroundUrl);
   }
-  return Promise.all(
-    svgs.map(
-      (markup) =>
-        new Promise<void>((resolve) => {
-          const existing = svgCache.get(markup);
-          if (existing && existing.complete) {
-            resolve();
-            return;
-          }
-          const img = new Image();
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-          img.src = sanitizeSvgToDataUrl(markup);
-          svgCache.set(markup, img);
-        })
-    )
-  ).then(() => undefined);
+
+  const svgPromises = svgs.map(
+    (markup) =>
+      new Promise<void>((resolve) => {
+        const existing = svgCache.get(markup);
+        if (existing && existing.complete) {
+          resolve();
+          return;
+        }
+        const img = new Image();
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+        img.src = sanitizeSvgToDataUrl(markup);
+        svgCache.set(markup, img);
+      })
+  );
+
+  const bgPromises = bgUrls.map(
+    (url) =>
+      new Promise<void>((resolve) => {
+        const existing = imageCache.get(url);
+        if (existing && existing.complete && existing.naturalWidth > 0) {
+          resolve();
+          return;
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          imageCache.set(url, img);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = url;
+        imageCache.set(url, img);
+      })
+  );
+
+  return Promise.all([...svgPromises, ...bgPromises]).then(() => undefined);
 }
 
-function getSettingImage(settingId: SettingId): HTMLImageElement | null {
+function getSettingImage(settingId: SettingId, customBackgroundUrl?: string): HTMLImageElement | null {
+  if (customBackgroundUrl) {
+    const cachedCustom = imageCache.get(customBackgroundUrl);
+    if (cachedCustom && cachedCustom.complete && cachedCustom.naturalWidth > 0) {
+      return cachedCustom;
+    }
+    if (!cachedCustom) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = customBackgroundUrl;
+      imageCache.set(customBackgroundUrl, img);
+    }
+  }
+
   const url = SETTING_ASSETS[settingId]?.imageSrc ?? SETTING_ASSETS.banyan_yard.imageSrc;
   const cached = imageCache.get(url);
   if (cached && cached.complete && cached.naturalWidth > 0) return cached;
@@ -624,30 +660,65 @@ function drawSceneProp(
   prop: ScenePropId,
   t: number,
   customPropSvg?: string,
-  centerX = 540
+  centerX = 540,
+  isInteracting = false
 ) {
   if (prop === 'none') return;
+
+  // Soft warm stage spotlight behind story props so they stand out clearly on any AI background
+  ctx.save();
+  const haloR = isInteracting ? 245 + Math.sin(t * 6) * 14 : 210;
+  const haloGrad = ctx.createRadialGradient(centerX, 1020, 24, centerX, 1020, haloR);
+  haloGrad.addColorStop(0, isInteracting ? 'rgba(254, 240, 138, 0.36)' : 'rgba(255, 251, 235, 0.24)');
+  haloGrad.addColorStop(0.65, 'rgba(254, 243, 199, 0.08)');
+  haloGrad.addColorStop(1, 'rgba(254, 243, 199, 0)');
+  ctx.fillStyle = haloGrad;
+  ctx.beginPath();
+  ctx.arc(centerX, 1020, haloR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   if (prop === 'custom_svg' && customPropSvg) {
     const img = getSvgImage(customPropSvg);
     if (img) {
       ctx.save();
-      const bounce = Math.sin(t * 2.2) * 6;
-      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      const bounce = Math.sin(t * (isInteracting ? 5.5 : 2.4)) * (isInteracting ? 9 : 5);
+      const scalePulse = isInteracting ? 1.04 + Math.sin(t * 7) * 0.03 : 1.0;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(540, 1110, 120, 22, 0, 0, Math.PI * 2);
+      ctx.ellipse(centerX, 1142, 146, 26, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.drawImage(img, 390, 790 + bounce, 300, 320);
+
+      ctx.translate(centerX, 975 + bounce);
+      ctx.scale(scalePulse, scalePulse);
+      ctx.shadowColor = isInteracting ? 'rgba(250, 204, 21, 0.85)' : 'rgba(255, 251, 235, 0.72)';
+      ctx.shadowBlur = isInteracting ? 24 : 14;
+      ctx.drawImage(img, -185, -185, 370, 370);
       ctx.restore();
     }
     return;
   }
 
   ctx.save();
-  ctx.lineWidth = 4.5;
+  // Shift legacy props that hardcode cx=540 so they cleanly honor dynamic centerX positioning
+  const usesOwnCenterX =
+    prop === 'stone_well' ||
+    prop === 'well_goby_fish' ||
+    prop === 'gold_bag' ||
+    prop === 'magic_axe' ||
+    prop === 'bamboo_tree' ||
+    prop === 'rice_mortar' ||
+    prop === 'royal_shoe' ||
+    prop === 'fishing_basket';
+  if (!usesOwnCenterX && centerX !== 540) {
+    ctx.translate(centerX - 540, 0);
+  }
+  ctx.lineWidth = 4.8;
   ctx.strokeStyle = '#1E1B18';
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+  ctx.shadowColor = isInteracting ? 'rgba(250, 204, 21, 0.65)' : 'rgba(255, 251, 235, 0.35)';
+  ctx.shadowBlur = isInteracting ? 18 : 8;
 
   if (prop === 'elephant') {
     const cx = 540;
@@ -1224,6 +1295,293 @@ function drawSceneProp(
 
       ctx.restore();
     }
+  } else if (prop === 'gold_bag') {
+    const cx = centerX;
+    const cy = 1048;
+    const bounce = Math.sin(t * 2.8) * 4;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 88, 125, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Plump cloth "túi ba gang" overflowing with gold ingots & coins
+    const bagGrad = ctx.createLinearGradient(cx - 90, cy - 60, cx + 90, cy + 80);
+    bagGrad.addColorStop(0, '#D97706');
+    bagGrad.addColorStop(0.55, '#B45309');
+    bagGrad.addColorStop(1, '#78350F');
+    ctx.fillStyle = bagGrad;
+    ctx.beginPath();
+    ctx.moveTo(cx - 46, cy - 66 + bounce);
+    ctx.quadraticCurveTo(cx - 112, cy + 12 + bounce, cx - 86, cy + 72 + bounce);
+    ctx.quadraticCurveTo(cx, cy + 98 + bounce, cx + 86, cy + 72 + bounce);
+    ctx.quadraticCurveTo(cx + 112, cy + 12 + bounce, cx + 46, cy - 66 + bounce);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Red silk tie sash
+    ctx.fillStyle = '#DC2626';
+    drawRoundedRect(ctx, cx - 50, cy - 72 + bounce, 100, 20, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Overflowing gold ingots & gleaming coins
+    for (const [ox, oy, r] of [
+      [-32, -88, 22],
+      [6, -98, 25],
+      [40, -84, 20],
+      [-10, -76, 18],
+    ]) {
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.ellipse(cx + ox, cy + oy + bounce, r, r * 0.72, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FEF9C3';
+      ctx.beginPath();
+      ctx.ellipse(cx + ox - 5, cy + oy - 4 + bounce, r * 0.4, r * 0.25, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Animated golden sparkles
+    for (let i = 0; i < 4; i++) {
+      const ang = t * 2.2 + i * 1.55;
+      const sx = cx + Math.cos(ang) * 98;
+      const sy = cy - 75 + Math.sin(ang * 1.3) * 32;
+      drawFourPointStar(ctx, sx, sy, 12 + Math.sin(t * 6 + i) * 4, '#FEF08A');
+    }
+  } else if (prop === 'magic_axe') {
+    const cx = centerX;
+    const cy = 1015;
+    const floatY = Math.sin(t * 2.6) * 8;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 125, 118, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crossed Golden Axe & Silver Axe
+    for (const [angle, bladeColor, highlight] of [
+      [-0.42, '#FACC15', '#FEF9C3'],
+      [0.42, '#E2E8F0', '#FFFFFF'],
+    ] as const) {
+      ctx.save();
+      ctx.translate(cx, cy + floatY);
+      ctx.rotate(angle);
+      // Wooden handle
+      ctx.fillStyle = '#92400E';
+      drawRoundedRect(ctx, -11, -95, 22, 205, 9);
+      ctx.fill();
+      ctx.stroke();
+      // Gleaming axe blade
+      ctx.fillStyle = bladeColor;
+      ctx.beginPath();
+      ctx.moveTo(8, -88);
+      ctx.quadraticCurveTo(86, -112, 92, -48);
+      ctx.quadraticCurveTo(84, -8, 8, -28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = highlight;
+      ctx.beginPath();
+      ctx.ellipse(54, -64, 18, 8, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    drawFourPointStar(ctx, cx - 72, cy - 86 + floatY, 14, '#FEF08A');
+    drawFourPointStar(ctx, cx + 76, cy - 78 + floatY, 12, '#E0F2FE');
+  } else if (prop === 'bamboo_tree') {
+    const cx = centerX;
+    const baseY = 1140;
+    const sway = Math.sin(t * 2.1) * 10;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY + 6, 108, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iconic tall multi-segmented "Cây tre trăm đốt"
+    const stalks = [
+      { ox: -28, h: 360, tilt: -0.06 },
+      { ox: 12, h: 420, tilt: 0.04 },
+      { ox: 44, h: 310, tilt: 0.1 },
+    ];
+    for (const st of stalks) {
+      ctx.save();
+      ctx.translate(cx + st.ox, baseY);
+      ctx.rotate(st.tilt + sway * 0.004);
+      const segCount = 7;
+      const segH = st.h / segCount;
+      for (let i = 0; i < segCount; i++) {
+        const yTop = -(i + 1) * segH;
+        ctx.fillStyle = i % 2 === 0 ? '#16A34A' : '#22C55E';
+        drawRoundedRect(ctx, -13, yTop, 26, segH - 2, 6);
+        ctx.fill();
+        ctx.stroke();
+        // Crisp bamboo node ring
+        ctx.fillStyle = '#DCFCE7';
+        drawRoundedRect(ctx, -16, yTop - 3, 32, 7, 3);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Swaying bamboo leaves at top
+      ctx.fillStyle = '#15803D';
+      for (const [lx, ly, rot] of [
+        [-28, -st.h + 18, -0.6],
+        [28, -st.h + 10, 0.6],
+        [-22, -st.h + 62, -0.8],
+        [26, -st.h + 56, 0.75],
+      ]) {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(rot + Math.sin(t * 3.5 + lx) * 0.1);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 26, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  } else if (prop === 'rice_mortar') {
+    const cx = centerX;
+    const cy = 1068;
+    const pound = Math.abs(Math.sin(t * 4.5)) * 22;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 72, 128, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stone rice mortar (Cối đá)
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.moveTo(cx - 84, cy - 34);
+    ctx.lineTo(cx + 84, cy - 34);
+    ctx.lineTo(cx + 62, cy + 68);
+    ctx.quadraticCurveTo(cx, cy + 82, cx - 62, cy + 68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden unhusked rice mound inside
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 34, 72, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Animated wooden pestle (Chày giã gạo)
+    ctx.save();
+    ctx.translate(cx + 12, cy - 92 - pound);
+    ctx.rotate(0.22);
+    ctx.fillStyle = '#92400E';
+    drawRoundedRect(ctx, -14, -68, 28, 146, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (prop === 'royal_shoe') {
+    const cx = centerX;
+    const cy = 1045;
+    const floatY = Math.sin(t * 2.8) * 6;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 84, 120, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Velvet royal cushion
+    ctx.fillStyle = '#991B1B';
+    drawRoundedRect(ctx, cx - 105, cy + 16, 210, 62, 26);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FACC15';
+    for (const tx of [-102, 102]) {
+      ctx.beginPath();
+      ctx.arc(cx + tx, cy + 46, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Embroidered golden brocade shoe (Chiếc hài gấm)
+    ctx.save();
+    ctx.translate(cx, cy - 12 + floatY);
+    ctx.fillStyle = '#DC2626';
+    ctx.beginPath();
+    ctx.moveTo(-78, 16);
+    ctx.quadraticCurveTo(-82, -46, -24, -44);
+    ctx.quadraticCurveTo(10, -40, 26, -12);
+    ctx.quadraticCurveTo(64, -10, 86, -28);
+    ctx.quadraticCurveTo(96, 14, 58, 28);
+    ctx.lineTo(-68, 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden phoenix embroidery trim
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-64, 12);
+    ctx.quadraticCurveTo(0, -14, 72, 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#1E1B18';
+    ctx.lineWidth = 4.8;
+    ctx.restore();
+
+    drawFourPointStar(ctx, cx - 64, cy - 58 + floatY, 13, '#FEF08A');
+    drawFourPointStar(ctx, cx + 68, cy - 64 + floatY, 11, '#FEF08A');
+  } else if (prop === 'fishing_basket') {
+    const cx = centerX;
+    const cy = 1060;
+    const wobble = Math.sin(t * 4.2) * 0.05;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 78, 112, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(wobble);
+    // Woven bamboo fish/crab basket (Giỏ tre bắt cua cá)
+    ctx.fillStyle = '#D97706';
+    ctx.beginPath();
+    ctx.moveTo(-58, -56);
+    ctx.quadraticCurveTo(-96, 20, -68, 72);
+    ctx.quadraticCurveTo(0, 88, 68, 72);
+    ctx.quadraticCurveTo(96, 20, 58, -56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisscross bamboo weave lines
+    ctx.strokeStyle = '#78350F';
+    ctx.lineWidth = 3.5;
+    for (let y = -28; y <= 50; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(-72, y);
+      ctx.quadraticCurveTo(0, y + 10, 72, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#1E1B18';
+    ctx.lineWidth = 4.8;
+
+    // Basket rim
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.ellipse(0, -56, 62, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cute peeking fish & crab claws!
+    const hop = Math.abs(Math.sin(t * 6)) * 12;
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.ellipse(-18, -68 - hop, 22, 13, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.ellipse(24, -64 - hop * 0.6, 20, 11, 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   ctx.restore();
@@ -1869,19 +2227,97 @@ export function drawFolkCharacter(
   const s = scale * effectiveHeight;
   ctx.scale(flipHorizontal ? -s : s, s);
 
+  // Resolve effective action when using_prop is selected so it automatically matches char.prop
+  const effectiveAction: ActionType =
+    action === 'using_prop'
+      ? char.prop === 'paper_fan'
+        ? 'fanning'
+        : char.prop === 'bamboo_cane'
+        ? 'swinging_cane'
+        : char.prop === 'scroll'
+        ? 'reading_scroll'
+        : char.prop === 'water_pipe'
+        ? 'smoking_pipe'
+        : char.prop === 'coin_pouch'
+        ? 'counting_coins'
+        : char.prop === 'carrying_pole'
+        ? 'carrying_load'
+        : char.prop === 'paint_brush'
+        ? 'painting'
+        : 'reaching_prop'
+      : action;
+
+  // Ensure action-specific props are visibly held during that line even if char.prop defaults to 'none'
+  const activeHeldProp =
+    effectiveAction === 'fanning'
+      ? 'paper_fan'
+      : effectiveAction === 'swinging_cane'
+      ? 'bamboo_cane'
+      : effectiveAction === 'reading_scroll'
+      ? 'scroll'
+      : effectiveAction === 'smoking_pipe'
+      ? 'water_pipe'
+      : effectiveAction === 'counting_coins'
+      ? 'coin_pouch'
+      : effectiveAction === 'carrying_load'
+      ? 'carrying_pole'
+      : effectiveAction === 'painting'
+      ? 'paint_brush'
+      : char.prop;
+
+  const isRunning = effectiveAction === 'running';
+  const isWalkingLike = effectiveAction === 'walking' || effectiveAction === 'carrying_load';
+  const isKneeling = effectiveAction === 'kneeling';
+  const isCheering = effectiveAction === 'cheering';
+  const isReaching = effectiveAction === 'reaching_prop';
+
   ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
   ctx.beginPath();
   ctx.ellipse(0, 12, isFemale ? 78 : 86, 20, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const walkBounce =
-    action === 'walking'
-      ? Math.abs(Math.sin(t * 7 + seedOffset)) * 14
-      : Math.sin(t * 2.5 + seedOffset) * 3;
-  const laughShake = action === 'laughing' || emotion === 'laugh' ? Math.sin(t * 18) * 5 : 0;
-  const bowTilt = action === 'bowing' ? 0.16 : 0;
+  // Cartoon speed wind streaks behind character when running
+  if (isRunning) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const sy = -220 + i * 56;
+      const sx = -88 - ((t * 180 + i * 32) % 45);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - 44, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
-  ctx.translate(laughShake, -walkBounce);
+  const walkBounce = isRunning
+    ? Math.abs(Math.sin(t * 14 + seedOffset)) * 22
+    : isCheering
+    ? Math.abs(Math.sin(t * 9 + seedOffset)) * 24
+    : isWalkingLike
+    ? Math.abs(Math.sin(t * 7 + seedOffset)) * 14
+    : isKneeling
+    ? -30
+    : Math.sin(t * 2.5 + seedOffset) * 3;
+  const laughShake = effectiveAction === 'laughing' || emotion === 'laugh' ? Math.sin(t * 18) * 5 : 0;
+  const reachShiftX = isReaching ? 16 + Math.sin(t * 6) * 5 : 0;
+  const bowTilt =
+    effectiveAction === 'bowing'
+      ? 0.17
+      : isKneeling
+      ? 0.24
+      : isRunning
+      ? 0.14
+      : isReaching
+      ? 0.12
+      : effectiveAction === 'swinging_cane'
+      ? Math.sin(t * 9) * 0.08
+      : 0;
+
+  ctx.translate(laughShake + reachShiftX, -walkBounce);
   ctx.rotate(bowTilt);
 
   ctx.lineWidth = 4.5;
@@ -1889,12 +2325,16 @@ export function drawFolkCharacter(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  const stride = action === 'walking' ? Math.sin(t * 7 + seedOffset) * 18 : 0;
+  const stride = isRunning
+    ? Math.sin(t * 14 + seedOffset) * 30
+    : isWalkingLike
+    ? Math.sin(t * 7 + seedOffset) * 18
+    : 0;
   ctx.fillStyle = '#78350F';
-  drawRoundedRect(ctx, -46 + stride, -14, 38, 18, 8);
+  drawRoundedRect(ctx, -46 + stride, isKneeling ? -24 : -14, 38, 18, 8);
   ctx.fill();
   ctx.stroke();
-  drawRoundedRect(ctx, 8 - stride, -14, 38, 18, 8);
+  drawRoundedRect(ctx, 8 - stride, isKneeling ? -24 : -14, 38, 18, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -1904,12 +2344,48 @@ export function drawFolkCharacter(
       : char.outfitStyle === 'co_tam_ao_yem'
       ? '#1E293B'
       : '#F8FAFC';
-  drawRoundedRect(ctx, -38, -78, 32, 68, 10);
+  drawRoundedRect(ctx, -38, isKneeling ? -68 : -78, 32, isKneeling ? 48 : 68, 10);
   ctx.fill();
   ctx.stroke();
-  drawRoundedRect(ctx, 6, -78, 32, 68, 10);
+  drawRoundedRect(ctx, 6, isKneeling ? -68 : -78, 32, isKneeling ? 48 : 68, 10);
   ctx.fill();
   ctx.stroke();
+
+  // Carrying pole (đòn gánh & 2 quang gánh) behind/across shoulders when carrying_load
+  if (activeHeldProp === 'carrying_pole' && effectiveAction === 'carrying_load') {
+    const poleBob = Math.sin(t * 7 + seedOffset) * 0.06;
+    ctx.save();
+    ctx.translate(0, -218);
+    ctx.rotate(poleBob);
+    ctx.fillStyle = '#CA8A04';
+    drawRoundedRect(ctx, -138, -8, 276, 14, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Hanging ropes + woven baskets (quang gánh) on both ends
+    for (const bx of [-116, 116]) {
+      const sway = Math.sin(t * 7 + seedOffset + (bx > 0 ? 0.5 : 0)) * 7;
+      ctx.strokeStyle = '#78350F';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(bx, 6);
+      ctx.lineTo(bx - 20 + sway, 94);
+      ctx.moveTo(bx, 6);
+      ctx.lineTo(bx + 20 + sway, 94);
+      ctx.stroke();
+      ctx.strokeStyle = '#1E1B18';
+      ctx.lineWidth = 4.2;
+      ctx.fillStyle = '#D97706';
+      ctx.beginPath();
+      ctx.moveTo(bx - 26 + sway, 92);
+      ctx.lineTo(bx + 26 + sway, 92);
+      ctx.quadraticCurveTo(bx + 18 + sway, 128, bx + sway, 130);
+      ctx.quadraticCurveTo(bx - 18 + sway, 128, bx - 26 + sway, 92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   const isLongRobe =
     isFemale ||
@@ -2011,12 +2487,23 @@ export function drawFolkCharacter(
     ctx.stroke();
   }
 
-  const leftArmAngle =
-    action === 'pointing'
-      ? -0.95 + Math.sin(t * 6) * 0.1
-      : isSpeaking
-      ? -0.25 + Math.sin(t * 7 + seedOffset) * 0.18
-      : Math.sin(t * 2 + seedOffset) * 0.08;
+  const leftArmAngle = isCheering
+    ? 2.65 + Math.sin(t * 10 + seedOffset) * 0.18
+    : effectiveAction === 'reading_scroll'
+    ? -0.78 + Math.sin(t * 3.5) * 0.05
+    : isKneeling || effectiveAction === 'bowing'
+    ? -0.58
+    : effectiveAction === 'carrying_load'
+    ? 1.95
+    : isRunning
+    ? Math.sin(t * 14 + seedOffset) * 0.75
+    : effectiveAction === 'pointing'
+    ? -0.95 + Math.sin(t * 6) * 0.1
+    : effectiveAction === 'counting_coins'
+    ? -0.65 + Math.sin(t * 8) * 0.14
+    : isSpeaking
+    ? -0.25 + Math.sin(t * 7 + seedOffset) * 0.18
+    : Math.sin(t * 2 + seedOffset) * 0.08;
 
   ctx.save();
   ctx.translate(-46, -208);
@@ -2032,14 +2519,35 @@ export function drawFolkCharacter(
   ctx.stroke();
   ctx.restore();
 
-  const rightArmAngle =
-    action === 'pointing'
-      ? -1.2 + Math.sin(t * 8) * 0.12
-      : action === 'thinking'
-      ? -2.1
-      : isSpeaking
-      ? -0.35 - Math.sin(t * 7.5 + seedOffset) * 0.22
-      : -0.15 + Math.sin(t * 2.2 + seedOffset) * 0.06;
+  const rightArmAngle = isCheering
+    ? -2.65 - Math.sin(t * 10 + seedOffset) * 0.18
+    : effectiveAction === 'fanning'
+    ? -1.75 + Math.sin(t * 11 + seedOffset) * 0.34
+    : effectiveAction === 'swinging_cane'
+    ? -1.45 + Math.sin(t * 10 + seedOffset) * 0.58
+    : effectiveAction === 'reading_scroll'
+    ? 0.78 - Math.sin(t * 3.5) * 0.05
+    : effectiveAction === 'smoking_pipe'
+    ? -1.85 + Math.sin(t * 3.2) * 0.16
+    : effectiveAction === 'counting_coins'
+    ? -1.25 + Math.sin(t * 9) * 0.25
+    : effectiveAction === 'painting'
+    ? -1.55 + Math.sin(t * 10) * 0.38
+    : effectiveAction === 'carrying_load'
+    ? -1.95
+    : isReaching
+    ? -1.48 + Math.sin(t * 6.5) * 0.16
+    : isKneeling || effectiveAction === 'bowing'
+    ? 0.58
+    : isRunning
+    ? -Math.sin(t * 14 + seedOffset) * 0.75
+    : effectiveAction === 'pointing'
+    ? -1.2 + Math.sin(t * 8) * 0.12
+    : effectiveAction === 'thinking'
+    ? -2.1
+    : isSpeaking
+    ? -0.35 - Math.sin(t * 7.5 + seedOffset) * 0.22
+    : -0.15 + Math.sin(t * 2.2 + seedOffset) * 0.06;
 
   ctx.save();
   ctx.translate(46, -208);
@@ -2054,46 +2562,201 @@ export function drawFolkCharacter(
   ctx.fill();
   ctx.stroke();
 
-  if (char.prop === 'bamboo_cane') {
+  // Interactive reach motion lines at fingertips when reaching_prop
+  if (isReaching) {
+    ctx.save();
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 4;
+    for (const ang of [-0.4, 0, 0.4]) {
+      ctx.beginPath();
+      ctx.moveTo(1 + Math.sin(ang) * 24, 108 + Math.cos(ang) * 14);
+      ctx.lineTo(1 + Math.sin(ang) * 38, 122 + Math.cos(ang) * 18);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Rich, animated held props synchronized with character action
+  if (activeHeldProp === 'bamboo_cane') {
     ctx.fillStyle = '#A16207';
-    drawRoundedRect(ctx, -4, 78, 12, 155, 5);
+    drawRoundedRect(ctx, -5, 72, 13, 165, 6);
     ctx.fill();
     ctx.stroke();
-  } else if (char.prop === 'paper_fan') {
+    // Bamboo nodes & curved handle
+    ctx.fillStyle = '#FEF08A';
+    for (const ny of [105, 145, 185]) {
+      drawRoundedRect(ctx, -7, ny, 17, 5, 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (effectiveAction === 'swinging_cane') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(1, 88, 142, 0.85, 1.85);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (activeHeldProp === 'paper_fan') {
+    const fanFlutter = effectiveAction === 'fanning' ? Math.sin(t * 16) * 0.25 : 0;
+    ctx.save();
+    ctx.translate(2, 86);
+    ctx.rotate(fanFlutter);
     ctx.fillStyle = '#FEF08A';
     ctx.beginPath();
-    ctx.moveTo(2, 86);
-    ctx.arc(2, 86, 52, -Math.PI * 0.75, -Math.PI * 0.25);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 62, -Math.PI * 0.82, -Math.PI * 0.18);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else if (char.prop === 'scroll') {
+    // Pleated bamboo fan ribs
+    ctx.strokeStyle = '#B45309';
+    ctx.lineWidth = 2.6;
+    for (let r = 0; r < 5; r++) {
+      const a = -Math.PI * 0.76 + r * ((Math.PI * 0.52) / 4);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 58, Math.sin(a) * 58);
+      ctx.stroke();
+    }
+    // Breeze motion curves when actively fanning
+    if (effectiveAction === 'fanning') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 3.5;
+      for (const bOff of [-16, 8]) {
+        ctx.beginPath();
+        ctx.arc(bOff, -72, 18, Math.PI * 0.9, Math.PI * 1.65);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else if (activeHeldProp === 'scroll' && effectiveAction !== 'reading_scroll') {
     ctx.fillStyle = '#FEF3C7';
-    drawRoundedRect(ctx, -12, 68, 28, 56, 6);
+    drawRoundedRect(ctx, -14, 66, 30, 62, 6);
     ctx.fill();
     ctx.stroke();
-  } else if (char.prop === 'coin_pouch') {
+    ctx.fillStyle = '#B45309';
+    drawRoundedRect(ctx, -18, 62, 38, 9, 4);
+    ctx.fill();
+    ctx.stroke();
+    drawRoundedRect(ctx, -18, 123, 38, 9, 4);
+    ctx.fill();
+    ctx.stroke();
+  } else if (activeHeldProp === 'water_pipe') {
+    // Traditional Northern Vietnamese bamboo water pipe (Điếu cày)
+    ctx.save();
+    ctx.translate(2, 88);
+    ctx.rotate(effectiveAction === 'smoking_pipe' ? 0.35 : -0.15);
+    ctx.fillStyle = '#92400E';
+    drawRoundedRect(ctx, -10, -28, 22, 138, 8);
+    ctx.fill();
+    ctx.stroke();
+    // Brass mouth rim + side bowl (nõ điếu)
+    ctx.fillStyle = '#FACC15';
+    drawRoundedRect(ctx, -12, -32, 26, 10, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#78350F';
+    drawRoundedRect(ctx, 10, 56, 22, 12, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.arc(32, 58, 6, 0, Math.PI * 2);
+    ctx.fill();
+    // Animated cartoon white smoke puffs drifting upward when smoking_pipe
+    if (effectiveAction === 'smoking_pipe') {
+      for (let i = 0; i < 3; i++) {
+        const phase = ((t * 1.4 + i * 0.33) % 1);
+        const sx = 32 + Math.sin(t * 4 + i) * 10 + phase * 18;
+        const sy = 44 - phase * 95;
+        ctx.fillStyle = `rgba(255, 255, 255, ${(1 - phase) * 0.8})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8 + phase * 14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (activeHeldProp === 'coin_pouch') {
+    const jingle = effectiveAction === 'counting_coins' ? Math.abs(Math.sin(t * 11)) * 12 : 0;
     ctx.fillStyle = '#DC2626';
     ctx.beginPath();
-    ctx.arc(6, 108, 22, 0, Math.PI * 2);
+    ctx.arc(6, 112 - jingle, 26, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-  } else if (char.prop === 'paint_brush') {
+    ctx.fillStyle = '#FACC15';
+    drawRoundedRect(ctx, -10, 86 - jingle, 32, 9, 4);
+    ctx.fill();
+    ctx.stroke();
+    if (effectiveAction === 'counting_coins') {
+      // Twinkling golden coins popping from pouch
+      for (let i = 0; i < 3; i++) {
+        const p = (t * 2.2 + i * 0.33) % 1;
+        const cxCoin = 6 + (i - 1) * 20;
+        const cyCoin = 82 - p * 46;
+        ctx.fillStyle = `rgba(250, 204, 21, ${1 - p})`;
+        ctx.beginPath();
+        ctx.arc(cxCoin, cyCoin, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (activeHeldProp === 'paint_brush') {
+    const strokeWiggle = effectiveAction === 'painting' ? Math.sin(t * 14) * 0.3 : 0;
+    ctx.save();
+    ctx.translate(0, 86);
+    ctx.rotate(strokeWiggle);
     ctx.fillStyle = '#92400E';
-    drawRoundedRect(ctx, -4, 52, 9, 68, 4);
+    drawRoundedRect(ctx, -5, -24, 10, 74, 4);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#111827';
     ctx.beginPath();
-    ctx.arc(0, 124, 9, 0, Math.PI * 2);
+    ctx.moveTo(-7, 50);
+    ctx.lineTo(7, 50);
+    ctx.quadraticCurveTo(0, 76, -7, 50);
     ctx.fill();
-  } else if (char.prop === 'carrying_pole') {
+    ctx.stroke();
+    if (effectiveAction === 'painting') {
+      drawFourPointStar(ctx, 16, 68, 10, '#FEF08A');
+    }
+    ctx.restore();
+  } else if (activeHeldProp === 'carrying_pole' && effectiveAction !== 'carrying_load') {
     ctx.fillStyle = '#CA8A04';
-    drawRoundedRect(ctx, -75, 82, 150, 12, 5);
+    drawRoundedRect(ctx, -78, 82, 156, 12, 5);
     ctx.fill();
     ctx.stroke();
   }
   ctx.restore();
+
+  // Unfurled royal scroll / edict held in front with BOTH hands during reading_scroll
+  if (effectiveAction === 'reading_scroll') {
+    const floatS = Math.sin(t * 4) * 4;
+    ctx.save();
+    ctx.translate(0, -148 + floatS);
+    ctx.fillStyle = '#FEF3C7';
+    drawRoundedRect(ctx, -62, -40, 124, 82, 8);
+    ctx.fill();
+    ctx.stroke();
+    // Wooden scroll rollers on left & right
+    ctx.fillStyle = '#B45309';
+    drawRoundedRect(ctx, -70, -48, 14, 98, 6);
+    ctx.fill();
+    ctx.stroke();
+    drawRoundedRect(ctx, 56, -48, 14, 98, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Decorative folk calligraphy lines
+    ctx.strokeStyle = '#991B1B';
+    ctx.lineWidth = 3.5;
+    for (const ly of [-18, 0, 18]) {
+      ctx.beginPath();
+      ctx.moveTo(-40, ly);
+      ctx.lineTo(40, ly);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   const headTilt = isSpeaking ? Math.sin(t * 6 + seedOffset) * 0.05 : Math.sin(t * 1.8) * 0.02;
   ctx.save();
@@ -2477,7 +3140,7 @@ export function renderShortsFrame(
   ctx.scale(zoom, zoom);
   ctx.translate(-W / 2, -H / 2);
 
-  const bgImg = getSettingImage(seg.settingId);
+  const bgImg = getSettingImage(seg.settingId, seg.customBackgroundUrl);
   if (bgImg) {
     const imgRatio = bgImg.naturalWidth / bgImg.naturalHeight;
     const canvasRatio = W / H;
@@ -2491,12 +3154,14 @@ export function renderShortsFrame(
     ctx.drawImage(bgImg, (W - drawW) / 2, (H - drawH) / 2, drawW, drawH);
   }
 
-  ctx.fillStyle = getTimeOfDayTint(seg.timeOfDay);
-  ctx.fillRect(0, 0, W, H);
+  if (!seg.customBackgroundUrl) {
+    ctx.fillStyle = getTimeOfDayTint(seg.timeOfDay);
+    ctx.fillRect(0, 0, W, H);
+  }
 
   const groundGrad = ctx.createLinearGradient(0, H * 0.55, 0, H);
   groundGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-  groundGrad.addColorStop(1, 'rgba(15, 23, 42, 0.55)');
+  groundGrad.addColorStop(1, 'rgba(15, 23, 42, 0.52)');
   ctx.fillStyle = groundGrad;
   ctx.fillRect(0, H * 0.55, W, H * 0.45);
 
@@ -2511,24 +3176,33 @@ export function renderShortsFrame(
     .filter((c): c is CharacterDNA => Boolean(c))
     .slice(0, 6);
 
-  const isWellScene = seg.sceneProp === 'well_goby_fish' || seg.sceneProp === 'stone_well';
-  const propCenterX = isWellScene && visibleChars.length === 1 ? 685 : 540;
-  drawSceneProp(ctx, seg.sceneProp, timeSec, seg.customPropSvg, propCenterX);
+  const hasStageProp = seg.sceneProp !== 'none';
+  const isInteractingWithProp =
+    hasStageProp &&
+    (activeLine?.action === 'reaching_prop' ||
+      activeLine?.action === 'using_prop' ||
+      activeLine?.action === 'pointing');
+  const propCenterX = hasStageProp && visibleChars.length === 1 ? 695 : 540;
+  drawSceneProp(ctx, seg.sceneProp, timeSec, seg.customPropSvg, propCenterX, isInteractingWithProp);
 
   const positionsByCount: Record<number, { x: number; y: number; scale: number; flip: boolean }[]> = {
     1: [
-      isWellScene
-        ? { x: W * 0.31, y: 1205, scale: 1.48, flip: false }
+      hasStageProp
+        ? { x: W * 0.3, y: 1205, scale: 1.46, flip: false }
         : { x: W * 0.5, y: 1210, scale: 1.55, flip: false },
     ],
     2: [
-      { x: W * 0.25, y: 1200, scale: 1.38, flip: false },
-      { x: W * 0.75, y: 1200, scale: 1.38, flip: true },
+      hasStageProp
+        ? { x: W * 0.21, y: 1205, scale: 1.32, flip: false }
+        : { x: W * 0.25, y: 1200, scale: 1.38, flip: false },
+      hasStageProp
+        ? { x: W * 0.79, y: 1205, scale: 1.32, flip: true }
+        : { x: W * 0.75, y: 1200, scale: 1.38, flip: true },
     ],
     3: [
-      { x: W * 0.22, y: 1180, scale: 1.22, flip: false },
-      { x: W * 0.5, y: 1225, scale: 1.3, flip: false },
-      { x: W * 0.78, y: 1180, scale: 1.22, flip: true },
+      { x: W * 0.2, y: 1185, scale: 1.2, flip: false },
+      { x: W * 0.5, y: 1235, scale: 1.26, flip: false },
+      { x: W * 0.8, y: 1185, scale: 1.2, flip: true },
     ],
     4: [
       { x: W * 0.2, y: 1112, scale: 0.98, flip: false },

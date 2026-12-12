@@ -7,5 +7,6 @@ coverage/
 .env*
 !.env.example
 .lang-cuoi-api-config.json
+.lang-cuoi-data/
 release/
 

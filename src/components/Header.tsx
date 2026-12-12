@@ -1,6 +1,6 @@
 import { Download, KeyRound } from 'lucide-react';
 
-export type StudioTab = 'storyboard' | 'characters' | 'youtube' | 'skill';
+export type StudioTab = 'storyboard' | 'backgrounds' | 'characters' | 'youtube' | 'skill';
 
 interface HeaderProps {
   activeTab: StudioTab;
@@ -25,6 +25,7 @@ export function Header({
 }: HeaderProps) {
   const navItems: { id: StudioTab; label: string }[] = [
     { id: 'storyboard', label: 'Kịch bản' },
+    { id: 'backgrounds', label: 'Kho bối cảnh' },
     { id: 'characters', label: 'Nhân vật' },
     { id: 'youtube', label: 'Đăng Shorts' },
     { id: 'skill', label: 'Skill Prompt' },

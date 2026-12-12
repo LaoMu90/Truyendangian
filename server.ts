@@ -35,8 +35,16 @@ import {
   loadTtsBaseUrl,
   normalizeBaseUrl,
   resolveModelConfig,
+  resolveOpenAiBaseUrl,
   shouldUseThinkingConfig,
 } from './server/geminiKeyPool.ts';
+import {
+  deleteSavedBackground,
+  findMatchingSavedBackground,
+  listSavedBackgrounds,
+  resolveBackgroundFilePath,
+  saveBackgroundToLibrary,
+} from './server/backgroundLibrary.ts';
 
 // Load any UI-saved API configuration before handling requests
 applyStoredApiConfigToEnv();
@@ -469,9 +477,308 @@ async function startServer() {
     }
   });
 
+  app.get('/api/backgrounds', (_req, res) => {
+    res.json({ items: listSavedBackgrounds() });
+  });
+
+  app.get('/api/backgrounds/file/:fileName', (req, res) => {
+    const filePath = resolveBackgroundFilePath(req.params.fileName);
+    if (!filePath) {
+      res.status(404).json({ error: 'Không tìm thấy ảnh bối cảnh.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
+  app.post('/api/backgrounds/upload', (req, res) => {
+    try {
+      const { name, description, tags, settingId, timeOfDay, dataUrl } = req.body ?? {};
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+        res.status(400).json({ error: 'File tải lên phải là hình ảnh hợp lệ (JPG, PNG, WebP, SVG).' });
+        return;
+      }
+      const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'Dữ liệu ảnh base64 không hợp lệ.' });
+        return;
+      }
+      const mimeType = match[1];
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
+        res.status(400).json({ error: 'Kích thước ảnh không hợp lệ (tối đa 15MB).' });
+        return;
+      }
+      const item = saveBackgroundToLibrary({
+        name: typeof name === 'string' && name.trim() ? name.trim() : 'Bối cảnh tải lên',
+        description: typeof description === 'string' ? description : '',
+        prompt: '',
+        tags: Array.isArray(tags) ? tags : [],
+        settingId: typeof settingId === 'string' ? settingId : 'banyan_yard',
+        timeOfDay: typeof timeOfDay === 'string' ? timeOfDay : 'morning',
+        source: 'upload',
+        mimeType,
+        buffer,
+      });
+      res.json({ ok: true, item });
+    } catch (err) {
+      console.error('Error uploading background:', err);
+      res.status(500).json({ error: 'Không thể lưu ảnh bối cảnh tải lên.' });
+    }
+  });
+
+  app.delete('/api/backgrounds/:id', (req, res) => {
+    const removed = deleteSavedBackground(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Không tìm thấy bối cảnh cần xóa.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  async function generateSceneBackgroundMedia(options: {
+    name: string;
+    description: string;
+    prompt: string;
+    timeOfDay: string;
+  }): Promise<{ buffer: Buffer; mimeType: string; source: 'ai-image' | 'ai-svg' }> {
+    const timeLabel =
+      options.timeOfDay === 'evening'
+        ? 'warm lantern-lit evening / twilight night sky'
+        : options.timeOfDay === 'sunset'
+        ? 'golden-orange sunset sky'
+        : options.timeOfDay === 'noon'
+        ? 'bright sunny midday light'
+        : 'soft warm morning sunlight';
+
+    const imagePrompt = `Vertical 9:16 (1080x1920) 2D hand-painted Vietnamese folk cartoon background illustration (inspired by Dong Ho folk paintings and Studio Ghibli warmth).
+Scene title: ${options.name}
+Scene details: ${options.prompt || options.description}
+Lighting & atmosphere: ${timeLabel}.
+STRICT COMPOSITION RULES:
+- NO people, NO humans, NO cartoon characters, NO animals in the foreground (empty stage background only).
+- NO text, NO captions, NO letters, NO watermarks.
+- Keep the lower third (bottom 35%) as an open, clear ground/floor/path/yard area where 2D animated characters will stand.
+- Place rich architectural landmarks, foliage, props, and atmospheric details in the upper & middle two-thirds to clearly tell the story location.
+- Warm traditional Northern Vietnamese folk color palette with crisp dark ink outlines and painterly shading.`;
+
+    // Tier 1: Google Gemini Native Image generation (uses Google AI Studio key if available)
+    const ttsKeys = loadTtsApiKeys();
+    const ttsBase = loadTtsBaseUrl();
+    const mainKeys = loadGeminiApiKeys();
+    const mainBase = loadGeminiBaseUrl();
+
+    const googleImageKey =
+      (ttsKeys.length > 0 && (!ttsBase || /generativelanguage\.googleapis\.com/i.test(ttsBase))
+        ? ttsKeys[0]
+        : undefined) ||
+      (mainKeys.length > 0 && (!mainBase || /generativelanguage\.googleapis\.com/i.test(mainBase))
+        ? mainKeys[0]
+        : undefined);
+
+    if (googleImageKey) {
+      const imageModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+      const client = createGeminiClient(googleImageKey, undefined, true);
+      for (const imgModel of imageModels) {
+        try {
+          const imgRes = await client.models.generateContent({
+            model: imgModel,
+            contents: imagePrompt,
+            config: {
+              responseModalities: ['IMAGE', 'TEXT'],
+            },
+          });
+          const part = imgRes.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
+          if (part?.inlineData?.data) {
+            return {
+              buffer: Buffer.from(part.inlineData.data, 'base64'),
+              mimeType: part.inlineData.mimeType || 'image/png',
+              source: 'ai-image',
+            };
+          }
+        } catch (err) {
+          console.log(`[BgGen] Google image model ${imgModel} skipped:`, err instanceof Error ? err.message : err);
+        }
+      }
+    }
+
+    // Tier 2: OpenAI-compatible /v1/images/generations if a third-party baseUrl is configured
+    if (mainKeys.length > 0 && mainBase && !/generativelanguage\.googleapis\.com/i.test(mainBase)) {
+      const openAiBase = resolveOpenAiBaseUrl(mainBase);
+      if (openAiBase) {
+        try {
+          const imgEndpoint = `${openAiBase}/images/generations`;
+          const r = await fetch(imgEndpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${mainKeys[0]}`,
+            },
+            body: JSON.stringify({
+              model: 'gpt-image-1',
+              prompt: imagePrompt,
+              size: '1024x1792',
+              n: 1,
+              response_format: 'b64_json',
+            }),
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (r.ok) {
+            const j: any = await r.json();
+            const b64 = j?.data?.[0]?.b64_json;
+            if (typeof b64 === 'string' && b64.length > 100) {
+              return {
+                buffer: Buffer.from(b64, 'base64'),
+                mimeType: 'image/png',
+                source: 'ai-image',
+              };
+            }
+            const imgUrl = j?.data?.[0]?.url;
+            if (typeof imgUrl === 'string' && imgUrl.startsWith('http')) {
+              const dl = await fetch(imgUrl, { signal: AbortSignal.timeout(15_000) });
+              if (dl.ok) {
+                const arr = Buffer.from(await dl.arrayBuffer());
+                return {
+                  buffer: arr,
+                  mimeType: dl.headers.get('content-type') || 'image/png',
+                  source: 'ai-image',
+                };
+              }
+            }
+          }
+        } catch (err) {
+          console.log('[BgGen] Third-party /images/generations skipped:', err instanceof Error ? err.message : err);
+        }
+      }
+    }
+
+    // Tier 3: Rich multi-layer 9:16 Dong Ho folk vector illustration via the configured text model (works with any provider including starimg)
+    const svgPrompt = `Create a richly detailed, atmospheric 2D Vietnamese folk cartoon scenic background illustration in vertical 9:16 format.
+Scene title: "${options.name}"
+Scene description: "${options.prompt || options.description}"
+Lighting / time of day: ${timeLabel}.
+
+STRICT REQUIREMENTS:
+- Return ONLY raw valid <svg viewBox="0 0 1080 1920" width="1080" height="1920" xmlns="http://www.w3.org/2000/svg">...</svg> (no markdown fences, no explanation).
+- NO people, NO characters, NO text labels anywhere.
+- Use <defs> with lush <linearGradient> and <radialGradient> for sky, sun/moon glow, water reflections, and ground depth.
+- Layer depth clearly:
+  1) Sky & atmospheric sun/moon/clouds/lantern glow (y=0..820)
+  2) Distant misty mountains, village roofs, bamboo groves, sea horizon, or palace silhouettes matching "${options.name}" (y=480..1080)
+  3) Midground story-specific landmarks & detailed architecture/trees/boats/caves/bridges/markets with warm Dong Ho folk colors and clean dark ink outlines (#1E1B18, stroke-width 4-6) (y=620..1240)
+  4) Clear, open foreground yard/road/floor/beach/shoreline stage (y=1120..1920) with subtle paving stones, grass tufts, or shadows so 2D characters can stand prominently on top.
+- Make the artwork rich (at least 35-60 meaningful SVG shapes/paths/groups) so the scene unmistakably matches "${options.name}".`;
+
+    const { primaryModel, fallbackModel } = resolveModelConfig();
+    const runBgSvg = (modelName: string) =>
+      geminiKeyPool.executeWithRotation(
+        modelName,
+        ({ apiKey }) =>
+          generateTextSingleCall({
+            apiKey,
+            baseUrl: loadGeminiBaseUrl(),
+            model: modelName,
+            prompt: svgPrompt,
+            useThinking: shouldUseThinkingConfig(modelName),
+            timeoutMs: 90_000,
+          }),
+        { maxTransientRetriesPerKey: 1 }
+      );
+
+    let svgRes;
+    if (geminiKeyPool.hasReadyKey(primaryModel) || !fallbackModel) {
+      try {
+        svgRes = await runBgSvg(primaryModel);
+      } catch (err) {
+        if (fallbackModel && fallbackModel !== primaryModel && shouldFallbackModel(err)) {
+          svgRes = await runBgSvg(fallbackModel);
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      svgRes = await runBgSvg(fallbackModel);
+    }
+
+    const raw = (svgRes.text ?? '').trim();
+    const match = raw.match(/<svg[\s\S]*?<\/svg>/i);
+    if (!match) {
+      throw new Error('Model AI không trả về dữ liệu hình ảnh bối cảnh hợp lệ.');
+    }
+
+    let svgMarkup = match[0]
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/\son\w+="[^"]*"/gi, '');
+    if (!svgMarkup.includes('xmlns=')) {
+      svgMarkup = svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    if (!svgMarkup.includes('viewBox=')) {
+      svgMarkup = svgMarkup.replace('<svg', '<svg viewBox="0 0 1080 1920"');
+    }
+
+    return {
+      buffer: Buffer.from(svgMarkup, 'utf8'),
+      mimeType: 'image/svg+xml',
+      source: 'ai-svg',
+    };
+  }
+
+  app.post('/api/backgrounds/generate', async (req, res) => {
+    try {
+      const {
+        backgroundId,
+        name,
+        description = '',
+        prompt = '',
+        settingId = 'banyan_yard',
+        timeOfDay = 'morning',
+        tags = [],
+        forceNew = false,
+      } = req.body ?? {};
+
+      const cleanName = typeof name === 'string' && name.trim() ? name.trim() : 'Bối cảnh dân gian';
+
+      if (!forceNew) {
+        const matched = findMatchingSavedBackground({
+          id: typeof backgroundId === 'string' ? backgroundId : undefined,
+          name: cleanName,
+        });
+        if (matched) {
+          res.json({ ok: true, item: matched, reused: true });
+          return;
+        }
+      }
+
+      const generated = await generateSceneBackgroundMedia({
+        name: cleanName,
+        description: typeof description === 'string' ? description : cleanName,
+        prompt: typeof prompt === 'string' ? prompt : '',
+        timeOfDay: typeof timeOfDay === 'string' ? timeOfDay : 'morning',
+      });
+
+      const item = saveBackgroundToLibrary({
+        name: cleanName,
+        description: typeof description === 'string' && description.trim() ? description.trim() : cleanName,
+        prompt: typeof prompt === 'string' ? prompt.trim() : '',
+        tags: Array.isArray(tags) ? tags : [],
+        settingId: typeof settingId === 'string' ? settingId : 'banyan_yard',
+        timeOfDay: typeof timeOfDay === 'string' ? timeOfDay : 'morning',
+        source: generated.source,
+        mimeType: generated.mimeType,
+        buffer: generated.buffer,
+      });
+
+      res.json({ ok: true, item, reused: false });
+    } catch (err) {
+      console.error('Error generating background:', err);
+      const { status, message } = extractGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
     if (kind === 'prop') {
-      return `<svg viewBox="0 0 240 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="120" cy="215" rx="70" ry="16" fill="#00000022"/><rect x="52" y="75" width="136" height="118" rx="22" fill="#D97706" stroke="#1E1B18" stroke-width="4"/><path d="M52 108 H188" stroke="#1E1B18" stroke-width="4"/><circle cx="120" cy="142" r="22" fill="#FDE68A" stroke="#1E1B18" stroke-width="4"/></svg>`;
+      return `<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="130" cy="222" rx="76" ry="18" fill="#00000028"/><rect x="52" y="72" width="156" height="130" rx="22" fill="#D97706" stroke="#1E1B18" stroke-width="5"/><path d="M52 108 H208" stroke="#1E1B18" stroke-width="5"/><rect x="108" y="96" width="44" height="36" rx="8" fill="#FDE68A" stroke="#1E1B18" stroke-width="4.5"/><circle cx="130" cy="114" r="6" fill="#1E1B18"/></svg>`;
     }
     return `<svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg"><ellipse cx="120" cy="296" rx="54" ry="12" fill="#00000022"/><path d="M74 286 L84 185 Q120 172 156 185 L166 286 Z" fill="#B45309" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/><circle cx="120" cy="126" r="56" fill="#F0C29C" stroke="#1E1B18" stroke-width="4"/><circle cx="101" cy="120" r="7" fill="#1E1B18"/><circle cx="139" cy="120" r="7" fill="#1E1B18"/><path d="M98 145 Q120 163 142 145" fill="none" stroke="#1E1B18" stroke-width="4" stroke-linecap="round"/><path d="M62 96 Q120 50 178 96 Z" fill="#92400E" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/></svg>`;
   }
@@ -488,13 +795,14 @@ async function startServer() {
 Requirements:
 - Return ONLY raw valid <svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary).
 - Center the full-body character cleanly inside x=20..220, y=15..305 with feet/base near y=300.
-- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4" stroke-linejoin="round" stroke-linecap="round") and warm vibrant folk cartoon fills (like Dong Ho folk art).
+- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round") and warm vibrant folk cartoon fills (like Dong Ho folk art).
 - Give the character expressive cartoon eyes and personality matching Vietnamese folklore.`
-        : `Create a clean 2D Vietnamese folk cartoon vector illustration of the prop/object "${name}" (${description}).
+        : `Create a super clear, iconic, high-contrast 2D Vietnamese folk cartoon vector illustration of the story prop/object "${name}" (${description}).
 Requirements:
-- Return ONLY raw valid <svg viewBox="0 0 240 260" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary).
-- Center the object cleanly inside x=20..220, y=20..240.
-- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4" stroke-linejoin="round" stroke-linecap="round") and warm traditional folk colors.`;
+- Return ONLY raw valid <svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary, NO text labels).
+- Make the object large, unmistakable, and centered cleanly inside x=22..238, y=22..225 (filling ~78% of the canvas so viewers instantly recognize it on a mobile YouTube Shorts screen).
+- Add a soft ground shadow ellipse near y=230, crisp bold dark ink outlines (stroke="#1E1B18" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"), warm vibrant traditional Dong Ho folk colors, and subtle highlight/shading layers (<defs> gradients or layered inner highlights).
+- Use rich distinctive visual details (at least 12-25 clean SVG paths/shapes) so the prop looks handcrafted and vivid, never a plain box or blob.`;
 
     const { primaryModel, fallbackModel } = resolveModelConfig();
     const runSvgCall = (modelName: string) =>
@@ -609,6 +917,15 @@ Requirements:
         ? `\nKho tài nguyên tùy chỉnh đã có sẵn của người dùng: ${savedAssets.map((a: any) => `${a.name} (${a.kind})`).join(', ')}.`
         : '';
 
+      const savedBackgroundItems = listSavedBackgrounds();
+      const savedBgListPrompt =
+        savedBackgroundItems.length > 0
+          ? `\nKHO ẢNH BỐI CẢNH AI ĐÃ LƯU TRONG THƯ VIỆN (ƯU TIÊN TÁI SỬ DỤNG nếu khớp tình tiết cảnh quay — điền đúng ID vào "backgroundId"):\n${savedBackgroundItems
+              .slice(0, 40)
+              .map((b) => `      * id="${b.id}" | Tên: "${b.name}" | Mô tả: ${b.description}`)
+              .join('\n')}`
+          : '';
+
       const systemInstruction = `Bạn là Đạo diễn & Biên kịch chuyên sản xuất video hoạt hình YouTube Shorts (dọc 9:16, hỗ trợ linh hoạt từ 25 đến tối đa 180 giây / 3 phút) chuyển thể từ TRUYỆN DÂN GIAN & CỔ TÍCH VIỆT NAM.
 
 NHIỆM VỤ BẮT BUỘC:
@@ -633,31 +950,39 @@ NHIỆM VỤ BẮT BUỘC:
      * "animal_dog": Con Chó vàng làng quê
      * "animal_frog": Cóc / Ếch dân gian (ví dụ Cóc kiện trời)
      * "custom_svg": CHỈ DÙNG khi truyện xuất hiện nhân vật đặc biệt CHƯA CÓ trong 7 mẫu trên (ví dụ: Con Cọp, Con Gấu, Con Quạ, Chú Cuội, Thần Gió, Chim Thần...). Khi dùng "custom_svg", bắt buộc điền rõ "customVisualDescription" để hệ thống tự động vẽ thêm nhân vật đó vào kho!${savedNamesList}
-   - ĐA DẠNG BỐI CẢNH THEO TỪNG CẢNH (12 bối cảnh — KHÔNG LẶP LẠI NHÀM CHÁN):
-     Hãy đổi "settingId" linh hoạt theo đúng diễn biến từng phân đoạn:
-     * "banyan_yard": Sân đình, cây đa đầu làng
-     * "country_road": Đường làng lũy tre quanh co
-     * "thatched_house": Nhà tranh vách đất, sân gạch, sinh hoạt gia đình
-     * "village_market": Chợ quê, quán nước chè, hàng quán
-     * "mandarin_hall": Nhà gỗ phú ông, phủ chúa, công đường
-     * "garden_well": Vườn nhà, bụi chuối & bờ giếng (rất hợp cảnh Tấm nuôi cá bống, sau vườn nhà)
-     * "rice_paddy": Cánh đồng lúa, bờ đê (hợp cảnh chăn trâu, chăn bò, Sọ Dưa, đi cày)
-     * "river_dock": Bến sông, cầu tre & con đò (hợp cảnh đi đò, bắt cá tép, nhìn ra biển)
-     * "bamboo_forest": Rừng trúc, lối mòn núi đá (hợp cảnh đốn củi, gặp thú rừng, Cây Tre Trăm Đốt)
-     * "royal_palace": Hoàng cung, điện rồng (hợp cảnh gặp vua, thử hài, triều đình)
-     * "heaven_clouds": Thiên đình & mây trời ngũ sắc (hợp cảnh Cóc kiện trời, Ngọc Hoàng, Ông Bụt/Cô Tiên giáng trần)
-     * "village_festival": Hội làng, cờ ngũ sắc, trống hội ngày xuân (hợp cảnh lễ hội, rước kiệu, trẩy hội)
-   - Chọn đạo cụ sân khấu ("sceneProp") từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola", "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", "well_goby_fish", hoặc "custom_svg" (nếu cần vật thể đặc biệt chưa có trong kho thì điền "customPropName" và "customPropDescription").
-     * LƯU Ý ĐẶC BIỆT: Cảnh Tấm nuôi/gọi cá bống bên giếng nước PHẢI dùng "well_goby_fish" (vẽ giếng đá rêu phong sống động cùng chú cá bống tung tăng) kết hợp bối cảnh "garden_well"! Cảnh giếng nước không có cá dùng "stone_well".
+   - BỐI CẢNH AI ĐỒNG NHẤT & TÁI SỬ DỤNG THEO TỪNG PHÂN ĐOẠN:
+     * Chọn "settingId" nền tảng gần nhất trong 12 nhóm: banyan_yard, country_road, thatched_house, village_market, mandarin_hall, garden_well, rice_paddy, river_dock, bamboo_forest, royal_palace, heaven_clouds, village_festival.
+     * BẮT BUỘC điền cho MỖI phân đoạn:
+       - "backgroundId": nếu KHO ẢNH BỐI CẢNH AI bên dưới đã có bối cảnh phù hợp với phân đoạn này thì điền đúng ID đó để tái sử dụng; nếu chưa có thì để chuỗi rỗng "".
+       - "backgroundName": tên tiếng Việt ngắn gọn, rõ ràng của bối cảnh cảnh này (ví dụ: "Sân đình xem voi buổi sáng", "Đảo vàng giữa biển khơi", "Bờ giếng sau vườn nhà Tấm"). Nếu 2 cảnh cùng ở 1 địa điểm thì đặt CÙNG "backgroundName" để hệ thống dùng chung 1 ảnh!
+       - "backgroundPrompt": mô tả chi tiết bằng tiếng Anh (1–2 câu) để AI vẽ nền 9:16 đúng hệt tình tiết cảnh quay (địa điểm, kiến trúc làng quê/cung đình/rừng núi/biển đảo, ánh sáng, thời tiết, vật cảnh nền — TUYỆT ĐỐI KHÔNG mô tả người hay nhân vật trong nền).${savedBgListPrompt}
+   - ĐẠO CỤ SÂN KHẤU RÕ RÀNG & GẮN CHẶT CỐT TRUYỆN ("sceneProp"):
+     * Luôn chọn đạo cụ nổi bật nhất của phân đoạn từ kho có sẵn: "none", "elephant", "pig", "rooster", "cat", "coconut_shell", "royal_feast", "bamboo_flute", "magic_carambola" (cây khế), "gold_bag" (túi ba gang vàng), "magic_axe" (rìu vàng rìu bạc), "bamboo_tree" (cây tre trăm đốt), "rice_mortar" (cối giã gạo/thúng thóc), "royal_shoe" (chiếc hài gấm), "fishing_basket" (giỏ bắt cua cá), "ox_cart", "painting_scroll", "wooden_sign", "tea_set", "gold_bowl", "stone_well", "well_goby_fish", hoặc "custom_svg" (khi truyện nhắc tới vật thể quan trọng chưa có trong kho — điền rõ "customPropName" tiếng Việt và "customPropDescription" chi tiết bằng tiếng Anh để AI vẽ cực kỳ sắc nét!).
+     * LƯU Ý ĐẶC BIỆT: Cảnh Tấm nuôi/gọi cá bống bên giếng nước PHẢI dùng "well_goby_fish" kết hợp bối cảnh "garden_well"! Cảnh giếng nước không có cá dùng "stone_well".
+   - HÀNH ĐỘNG NHÂN VẬT TƯƠNG TÁC ĐẠO CỤ ("action" trên từng câu thoại):
+     * BẮT BUỘC chọn hành động khớp với đạo cụ nhân vật cầm ("prop") và diễn biến cảnh quay:
+       - "reaching_prop": vươn tay sờ / chạm / cho ăn / nhặt đạo cụ sân khấu (vd: thầy bói sờ voi, Tấm thả cơm cho cá bống, anh em nhặt vàng/hài gấm).
+       - "using_prop": tự động diễn hoạt đúng đạo cụ nhân vật đang cầm trên tay.
+       - "fanning": phẩy quạt giấy khoan thai / vênh váo.
+       - "swinging_cane": vung gậy trúc dò đường / chỉ trỏ / phang nhau hỗn chiến.
+       - "reading_scroll": giơ 2 tay mở chiếu chỉ / cuộn sách đọc oang oang.
+       - "smoking_pipe": rít điếu cày phả khói trắng.
+       - "counting_coins": tung hứng / đếm túi tiền vàng lấp lánh.
+       - "carrying_load": gánh đòn gánh quang gánh đi trên đường.
+       - "painting": múa bút lông viết chữ / vẽ tranh.
+       - "cheering": giơ 2 tay reo hò mừng rỡ.
+       - "kneeling": quỳ lạy / bẩm báo kính cẩn trước vua, quan, Ông Bụt.
+       - "running": chạy hớt hải / bỏ chạy.
+       - Và các hành động cơ bản: "talking", "pointing", "walking", "laughing", "thinking", "bowing".
    - Đếm ĐÚNG SỐ LƯỢNG NHÂN VẬT của truyện (tối đa 6 nhân vật chính):
-     * Nếu tên hoặc nội dung truyện có nhóm nhân vật cụ thể (ví dụ "Thầy bói xem voi" có 5 ông thầy bói: Thầy sờ vòi, Thầy sờ ngà, Thầy sờ tai, Thầy sờ chân, Thầy sờ đuôi; "Tấm Cám" có Tấm, Cám, Dì Ghẻ, Ông Bụt, Hoàng Tử...), BẮT BUỘC tạo đủ số lượng nhân vật đó trong "characters", KHÔNG được gộp bớt hay bỏ sót!
+     * Nếu tên hoặc nội dung truyện có nhóm nhân vật cụ thể (ví dụ "Thầy bói xem voi" có 5 ông thầy bói; "Tấm Cám" có Tấm, Cám, Dì Ghẻ, Ông Bụt, Hoàng Tử...), BẮT BUỘC tạo đủ số lượng nhân vật đó trong "characters", KHÔNG được gộp bớt hay bỏ sót!
    - PHÂN TÍCH SỐ LƯỢNG NHÂN VẬT TRÊN MỖI BỐI CẢNH / KHUNG HÌNH ("characterIdsOnScreen", hỗ trợ 1–5 nhân vật):
-     * Cảnh tụ họp mở màn hoặc cảnh cao trào hội tụ: đưa ĐỦ nhóm nhân vật liên quan (tối đa 5 nhân vật trên cùng khung hình, hệ thống sẽ tự xếp 2 hàng so le rõ mặt).
-     * Cảnh đối đáp tay đôi, độc thoại hoặc hành động cận cảnh (như Tấm gọi cá bống một mình, hay 2 thầy tranh cãi từng phần): chỉ đưa 1–2 nhân vật đang trực tiếp tương tác lên khung hình cho bố cục thoáng, dễ nhìn.
+     * Cảnh tụ họp mở màn hoặc cảnh cao trào hội tụ: đưa ĐỦ nhóm nhân vật liên quan (tối đa 5 nhân vật trên cùng khung hình).
+     * Cảnh đối đáp tay đôi, độc thoại hoặc hành động cận cảnh: chỉ đưa 1–2 nhân vật đang trực tiếp tương tác lên khung hình cho bố cục thoáng, rõ đạo cụ.
 4. PHỤ ĐỀ & LỜI THOẠI:
    - Mỗi phân đoạn (segment) gồm ${durationPlan.linesPerSeg} (lines).
    - "text": lời đọc tự nhiên cho AI lồng tiếng (có thể thêm "<laugh>" ở câu cười nếu hợp lý).
-   - TUYỆT ĐỐI KHÔNG viết các từ/cụm như "Người kể chuyện:", "Người kể truyện:", "Người dẫn chuyện:", "Dẫn chuyện:" hay tự xưng "người kể chuyện / người kể truyện" vào trong nội dung "text" và "subtitleText". Lời dẫn phải kể thẳng vào câu chuyện ngay lập tức.
+   - TUYỆT ĐỐI KHÔNG viết các từ/cụm như "Người kể chuyện:", "Người kể truyện:", "Người dẫn chuyện:", "Dẫn chuyện:", "Alex:", "Sam:" hay tên nhân vật kèm dấu hai chấm vào trong nội dung "text" và "subtitleText". Lời dẫn phải kể thẳng vào câu chuyện ngay lập tức.
    - "subtitleText": văn bản phụ đề sạch (KHÔNG chứa thẻ <laugh> hay <breath>, KHÔNG chứa nhãn vai), ngắt vừa đẹp để hiển thị rõ trên màn hình dọc YouTube Shorts.
    - "speakerId": dùng "narrator" cho lời dẫn truyện, hoặc id nhân vật (như "char_1", "char_2") khi nhân vật nói trực tiếp.`;
 
@@ -745,13 +1070,25 @@ NHIỆM VỤ BẮT BUỘC:
                       type: Type.STRING,
                       description: 'Thay đổi phù hợp hoàn cảnh từng phân đoạn: banyan_yard, country_road, thatched_house, village_market, mandarin_hall, garden_well, rice_paddy, river_dock, bamboo_forest, royal_palace, heaven_clouds, village_festival',
                     },
+                    backgroundId: {
+                      type: Type.STRING,
+                      description: 'ID bối cảnh từ kho đã lưu nếu khớp để tái sử dụng, hoặc "" nếu cần vẽ bối cảnh mới',
+                    },
+                    backgroundName: {
+                      type: Type.STRING,
+                      description: 'Tên tiếng Việt ngắn gọn mô tả bối cảnh cụ thể của cảnh này (dùng để lưu thư viện tái sử dụng)',
+                    },
+                    backgroundPrompt: {
+                      type: Type.STRING,
+                      description: 'Mô tả chi tiết bằng tiếng Anh cho ảnh bối cảnh 9:16 khớp đúng tình tiết cảnh (KHÔNG có người/nhân vật)',
+                    },
                     timeOfDay: { type: Type.STRING, description: 'Một trong: morning, noon, sunset, evening' },
                     sceneProp: {
                       type: Type.STRING,
-                      description: 'Một trong: none, elephant, pig, rooster, cat, coconut_shell, royal_feast, bamboo_flute, magic_carambola, ox_cart, painting_scroll, wooden_sign, tea_set, gold_bowl, stone_well, well_goby_fish, custom_svg',
+                      description: 'Một trong: none, elephant, pig, rooster, cat, coconut_shell, royal_feast, bamboo_flute, magic_carambola, gold_bag, magic_axe, bamboo_tree, rice_mortar, royal_shoe, fishing_basket, ox_cart, painting_scroll, wooden_sign, tea_set, gold_bowl, stone_well, well_goby_fish, custom_svg',
                     },
-                    customPropName: { type: Type.STRING, description: 'Tên đạo cụ nếu sceneProp là custom_svg' },
-                    customPropDescription: { type: Type.STRING, description: 'Mô tả đạo cụ bằng tiếng Anh nếu sceneProp là custom_svg' },
+                    customPropName: { type: Type.STRING, description: 'Tên đạo cụ tiếng Việt nếu sceneProp là custom_svg' },
+                    customPropDescription: { type: Type.STRING, description: 'Mô tả đạo cụ chi tiết bằng tiếng Anh nếu sceneProp là custom_svg' },
                     cameraMotion: {
                       type: Type.STRING,
                       description: 'Một trong: zoom-in, pan-left, pan-right, static-shake',
@@ -767,7 +1104,11 @@ NHIỆM VỤ BẮT BUỘC:
                           text: { type: Type.STRING, description: 'Lời đọc giọng miền Bắc tự nhiên' },
                           subtitleText: { type: Type.STRING, description: 'Phụ đề sạch hiển thị trên màn hình (không có thẻ <laugh>)' },
                           emotion: { type: Type.STRING, description: 'Một trong: funny, proud, shocked, angry, whisper, laugh' },
-                          action: { type: Type.STRING, description: 'Một trong: talking, pointing, walking, laughing, thinking, bowing' },
+                          action: {
+                            type: Type.STRING,
+                            description:
+                              'Một trong: talking, pointing, walking, running, laughing, thinking, bowing, kneeling, cheering, using_prop, reaching_prop, fanning, swinging_cane, reading_scroll, smoking_pipe, counting_coins, carrying_load, painting',
+                          },
                           characterIdsOnScreen: {
                             type: Type.ARRAY,
                             items: { type: Type.STRING },
@@ -781,7 +1122,7 @@ NHIỆM VỤ BẮT BUỘC:
                       },
                     },
                   },
-                  required: ['id', 'index', 'beatLabel', 'settingId', 'timeOfDay', 'sceneProp', 'cameraMotion', 'lines'],
+                  required: ['id', 'index', 'beatLabel', 'settingId', 'backgroundName', 'backgroundPrompt', 'timeOfDay', 'sceneProp', 'cameraMotion', 'lines'],
                 },
               },
               youtubeMeta: {
@@ -887,13 +1228,18 @@ NHIỆM VỤ BẮT BUỘC:
       const validProps = new Set(['none', 'bamboo_cane', 'paper_fan', 'scroll', 'water_pipe', 'coin_pouch', 'paint_brush', 'carrying_pole']);
       const validSceneProps = new Set([
         'none', 'elephant', 'pig', 'rooster', 'cat', 'coconut_shell', 'royal_feast',
-        'bamboo_flute', 'magic_carambola', 'ox_cart', 'painting_scroll',
+        'bamboo_flute', 'magic_carambola', 'gold_bag', 'magic_axe', 'bamboo_tree',
+        'rice_mortar', 'royal_shoe', 'fishing_basket', 'ox_cart', 'painting_scroll',
         'wooden_sign', 'tea_set', 'gold_bowl', 'stone_well', 'well_goby_fish', 'custom_svg',
       ]);
       const validVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
       const validCameras = new Set(['zoom-in', 'pan-left', 'pan-right', 'static-shake']);
       const validEmotions = new Set(['funny', 'proud', 'shocked', 'angry', 'whisper', 'laugh']);
-      const validActions = new Set(['talking', 'pointing', 'walking', 'laughing', 'thinking', 'bowing']);
+      const validActions = new Set([
+        'talking', 'pointing', 'walking', 'running', 'laughing', 'thinking', 'bowing',
+        'kneeling', 'cheering', 'using_prop', 'reaching_prop', 'fanning', 'swinging_cane',
+        'reading_scroll', 'smoking_pipe', 'counting_coins', 'carrying_load', 'painting',
+      ]);
       const validTimes = new Set(['morning', 'noon', 'sunset', 'evening']);
 
       const primarySettingId = validSettings.has(parsed.primarySettingId) ? parsed.primarySettingId : 'banyan_yard';
@@ -996,9 +1342,10 @@ NHIỆM VỤ BẮT BUỘC:
           const propId = validSceneProps.has(s.sceneProp) ? s.sceneProp : 'none';
           let customPropSvg: string | undefined;
           const customPropName = s.customPropName || undefined;
+          const customPropDescription = s.customPropDescription || undefined;
 
           if (propId === 'custom_svg') {
-            const propKey = String(customPropName || s.customPropDescription || 'custom_prop').toLowerCase().trim();
+            const propKey = String(customPropName || customPropDescription || 'custom_prop').toLowerCase().trim();
             const fromSaved = savedAssetMap.get(`prop:${propKey}`);
             if (fromSaved) {
               customPropSvg = fromSaved;
@@ -1007,7 +1354,7 @@ NHIỆM VỤ BẮT BUỘC:
               if (!pending) {
                 pending = generateFolkSvgMarkup(
                   customPropName || 'Đạo cụ dân gian',
-                  s.customPropDescription || customPropName || 'Traditional Vietnamese folk prop',
+                  customPropDescription || customPropName || 'Traditional Vietnamese folk prop',
                   'prop',
                   true
                 );
@@ -1031,14 +1378,32 @@ NHIỆM VỤ BẮT BUỘC:
             ? 'garden_well'
             : primarySettingId;
 
+          const requestedBgName =
+            typeof s.backgroundName === 'string' && s.backgroundName.trim()
+              ? s.backgroundName.trim()
+              : s.beatLabel || `Bối cảnh cảnh ${idx + 1}`;
+          const matchedSavedBg = findMatchingSavedBackground({
+            id: typeof s.backgroundId === 'string' && s.backgroundId.trim() ? s.backgroundId.trim() : undefined,
+            name: requestedBgName,
+          });
+
           return {
             id: s.id || `seg_${idx + 1}`,
             index: idx + 1,
             beatLabel: s.beatLabel || `Phân đoạn ${idx + 1}`,
             settingId: resolvedSetting,
+            customBackgroundId: matchedSavedBg?.id,
+            customBackgroundUrl: matchedSavedBg?.imageUrl,
+            customBackgroundName: matchedSavedBg?.name || requestedBgName,
+            backgroundPrompt:
+              typeof s.backgroundPrompt === 'string' && s.backgroundPrompt.trim()
+                ? s.backgroundPrompt.trim()
+                : `${requestedBgName}, traditional Northern Vietnamese folk village scenery`,
+            bgStatus: matchedSavedBg ? 'ready' : 'idle',
             timeOfDay: validTimes.has(s.timeOfDay) ? s.timeOfDay : 'morning',
             sceneProp: finalPropId,
             customPropName: finalPropId === 'custom_svg' ? customPropName : undefined,
+            customPropDescription: finalPropId === 'custom_svg' ? customPropDescription : undefined,
             customPropSvg: finalPropId === 'custom_svg' ? customPropSvg : undefined,
             cameraMotion: validCameras.has(s.cameraMotion) ? s.cameraMotion : 'zoom-in',
             ttsStatus: 'idle',

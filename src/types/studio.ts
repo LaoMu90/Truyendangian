@@ -70,13 +70,37 @@ export type ScenePropId =
   | 'magic_carambola'
   | 'ox_cart'
   | 'painting_scroll'
+  | 'gold_bag'
+  | 'magic_axe'
+  | 'bamboo_tree'
+  | 'rice_mortar'
+  | 'royal_shoe'
+  | 'fishing_basket'
   | 'custom_svg';
 
 export type VoiceName = 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
 
 export type EmotionType = 'funny' | 'proud' | 'shocked' | 'angry' | 'whisper' | 'laugh';
 
-export type ActionType = 'talking' | 'pointing' | 'walking' | 'laughing' | 'thinking' | 'bowing';
+export type ActionType =
+  | 'talking'
+  | 'pointing'
+  | 'walking'
+  | 'laughing'
+  | 'thinking'
+  | 'bowing'
+  | 'using_prop'
+  | 'fanning'
+  | 'swinging_cane'
+  | 'reading_scroll'
+  | 'smoking_pipe'
+  | 'counting_coins'
+  | 'carrying_load'
+  | 'painting'
+  | 'reaching_prop'
+  | 'cheering'
+  | 'kneeling'
+  | 'running';
 
 export type CameraMotion = 'zoom-in' | 'pan-left' | 'pan-right' | 'static-shake';
 
@@ -121,6 +145,21 @@ export interface CustomAssetItem {
   createdAt: string;
 }
 
+export interface SavedBackgroundItem {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  tags: string[];
+  settingId: SettingId;
+  timeOfDay: TimeOfDay;
+  source: 'ai-image' | 'ai-svg' | 'upload';
+  mimeType: string;
+  fileName: string;
+  imageUrl: string;
+  createdAt: string;
+}
+
 export interface NarrationLine {
   id: string;
   speakerId: string; // 'narrator' or character id
@@ -137,9 +176,16 @@ export interface StorySegment {
   index: number;
   beatLabel: string;
   settingId: SettingId;
+  customBackgroundId?: string;
+  customBackgroundUrl?: string;
+  customBackgroundName?: string;
+  backgroundPrompt?: string;
+  bgStatus?: 'idle' | 'generating' | 'ready' | 'error';
+  bgError?: string;
   timeOfDay: TimeOfDay;
   sceneProp: ScenePropId;
   customPropName?: string;
+  customPropDescription?: string;
   customPropSvg?: string;
   cameraMotion: CameraMotion;
   lines: NarrationLine[];

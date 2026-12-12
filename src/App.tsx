@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiSettingsModal, type ApiConfigState } from './components/ApiSettingsModal';
+import { BackgroundLibraryView } from './components/BackgroundLibraryView';
 import { CharacterBibleView } from './components/CharacterBibleView';
 import { Header, type StudioTab } from './components/Header';
 import { ShortsPreviewPlayer } from './components/ShortsPreviewPlayer';
@@ -12,6 +13,7 @@ import type {
   CharacterDNA,
   CustomAssetItem,
   PacingMode,
+  SavedBackgroundItem,
   StoryProject,
   StorySegment,
   VoiceName,
@@ -142,6 +144,9 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       index: 1,
       beatLabel: 'Mở màn (5 thầy tụ họp)',
       settingId: 'banyan_yard',
+      customBackgroundName: 'Sân đình cây đa đầu làng',
+      backgroundPrompt: 'Sân đình làng Bắc Bộ cổ kính lát gạch đỏ, gốc cây đa cổ thụ râm mát, mái đình cong rêu phong, nắng sớm vàng ấm, khoảng sân rộng phía trước',
+      bgStatus: 'idle',
       timeOfDay: 'morning',
       sceneProp: 'elephant',
       cameraMotion: 'zoom-in',
@@ -164,6 +169,9 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       index: 2,
       beatLabel: 'Sờ vòi & Sờ ngà',
       settingId: 'banyan_yard',
+      customBackgroundName: 'Sân đình cây đa đầu làng',
+      backgroundPrompt: 'Sân đình làng Bắc Bộ cổ kính lát gạch đỏ, gốc cây đa cổ thụ râm mát, mái đình cong rêu phong, nắng sớm vàng ấm, khoảng sân rộng phía trước',
+      bgStatus: 'idle',
       timeOfDay: 'morning',
       sceneProp: 'elephant',
       cameraMotion: 'pan-left',
@@ -176,7 +184,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
           text: 'Tưởng con voi thế nào! Hóa ra nó sun sun như con đỉa ấy các bác ạ!',
           subtitleText: 'Tưởng thế nào! Nó sun sun như con đỉa ấy!',
           emotion: 'proud',
-          action: 'pointing',
+          action: 'reaching_prop',
           characterIdsOnScreen: ['char_1', 'char_2'],
         },
         {
@@ -186,7 +194,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
           text: 'Không phải! Tôi sờ tận tay, nó chần chẫn như cái đòn càn cơ mà!',
           subtitleText: 'Không phải! Nó chần chẫn như cái đòn càn cơ mà!',
           emotion: 'angry',
-          action: 'talking',
+          action: 'fanning',
           characterIdsOnScreen: ['char_1', 'char_2'],
         },
       ],
@@ -196,6 +204,9 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       index: 3,
       beatLabel: 'Sờ tai & Sờ chân',
       settingId: 'country_road',
+      customBackgroundName: 'Đường đất lũy tre làng',
+      backgroundPrompt: 'Con đường đất đỏ uốn lượn bên lũy tre xanh rì và cánh đồng lúa chín vàng ở làng quê Bắc Bộ giữa trưa nắng trong',
+      bgStatus: 'idle',
       timeOfDay: 'noon',
       sceneProp: 'elephant',
       cameraMotion: 'pan-right',
@@ -208,7 +219,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
           text: 'Bậy nào! Con voi nó bè bè như cái quạt thóc sờ sờ ra đây này!',
           subtitleText: 'Bậy nào! Nó bè bè như cái quạt thóc đây này!',
           emotion: 'proud',
-          action: 'pointing',
+          action: 'reaching_prop',
           characterIdsOnScreen: ['char_3', 'char_4'],
         },
         {
@@ -218,7 +229,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
           text: 'Các bác nhầm to! Bốn chân nó sừng sững như cái cột đình ấy chứ!',
           subtitleText: 'Nhầm to! Nó sừng sững như cái cột đình ấy chứ!',
           emotion: 'angry',
-          action: 'talking',
+          action: 'swinging_cane',
           characterIdsOnScreen: ['char_3', 'char_4'],
         },
       ],
@@ -228,6 +239,9 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
       index: 4,
       beatLabel: 'Chốt hạ (5 thầy hỗn chiến)',
       settingId: 'banyan_yard',
+      customBackgroundName: 'Sân đình cây đa đầu làng',
+      backgroundPrompt: 'Sân đình làng Bắc Bộ cổ kính lát gạch đỏ, gốc cây đa cổ thụ râm mát, mái đình cong rêu phong, nắng trưa rực rỡ',
+      bgStatus: 'idle',
       timeOfDay: 'noon',
       sceneProp: 'elephant',
       cameraMotion: 'static-shake',
@@ -250,7 +264,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
           text: 'Thế là năm thầy cãi nhau to, rút gậy phang nhau toạc đầu chảy máu, rõ khổ!',
           subtitleText: 'Thế là năm thầy phang nhau toạc đầu, rõ khổ!',
           emotion: 'laugh',
-          action: 'laughing',
+          action: 'swinging_cane',
           characterIdsOnScreen: ['char_1', 'char_2', 'char_3', 'char_4', 'char_5'],
         },
       ],
@@ -315,10 +329,18 @@ export default function App() {
   });
   const [apiConfig, setApiConfig] = useState<ApiConfigState | null>(null);
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
+  const [savedBackgrounds, setSavedBackgrounds] = useState<SavedBackgroundItem[]>([]);
+  const [isGeneratingBackgrounds, setIsGeneratingBackgrounds] = useState(false);
+  const [regeneratingPropSegId, setRegeneratingPropSegId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchJsonSafe<ApiConfigState>('/api/settings/api-config')
       .then((cfg) => setApiConfig(cfg))
+      .catch(() => {
+        // Ignore initial load error
+      });
+    fetchJsonSafe<{ items: SavedBackgroundItem[] }>('/api/backgrounds')
+      .then((res) => setSavedBackgrounds(Array.isArray(res.items) ? res.items : []))
       .catch(() => {
         // Ignore initial load error
       });
@@ -343,6 +365,7 @@ export default function App() {
           ...s,
           audioBase64: undefined,
           ttsStatus: s.audioBase64 ? 'idle' : s.ttsStatus,
+          bgStatus: s.bgStatus === 'generating' ? 'idle' : s.bgStatus,
         })),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stripped));
@@ -350,6 +373,198 @@ export default function App() {
       // Ignore quota errors
     }
   }, [project]);
+
+  const upsertSavedBackground = (item: SavedBackgroundItem) => {
+    setSavedBackgrounds((prev) => [item, ...prev.filter((b) => b.id !== item.id)]);
+  };
+
+  const generateSegmentBackground = async (
+    targetProject: StoryProject,
+    segId: string,
+    forceNew = false
+  ): Promise<SavedBackgroundItem | null> => {
+    const seg = targetProject.segments.find((s) => s.id === segId);
+    if (!seg) return null;
+
+    setProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            segments: prev.segments.map((s) =>
+              s.id === segId ? { ...s, bgStatus: 'generating', bgError: undefined } : s
+            ),
+          }
+        : prev
+    );
+
+    try {
+      const cleanName =
+        seg.customBackgroundName?.trim() ||
+        `${targetProject.storyTitle} - ${seg.beatLabel || `Cảnh ${seg.index}`}`;
+      const cleanPrompt =
+        seg.backgroundPrompt?.trim() ||
+        `${cleanName}, bối cảnh truyện dân gian Việt Nam "${targetProject.storyTitle}", ${seg.beatLabel}`;
+
+      const data = await fetchJsonSafe<{
+        ok: boolean;
+        item: SavedBackgroundItem;
+        reused?: boolean;
+      }>('/api/backgrounds/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          backgroundId: forceNew ? undefined : seg.customBackgroundId,
+          name: cleanName,
+          description: seg.beatLabel || cleanName,
+          prompt: cleanPrompt,
+          settingId: seg.settingId,
+          timeOfDay: seg.timeOfDay,
+          tags: [targetProject.storyTitle, seg.beatLabel, seg.settingId].filter(Boolean),
+          forceNew,
+        }),
+      });
+
+      upsertSavedBackground(data.item);
+
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              segments: prev.segments.map((s) =>
+                s.id === segId
+                  ? {
+                      ...s,
+                      customBackgroundId: data.item.id,
+                      customBackgroundUrl: data.item.imageUrl,
+                      customBackgroundName: data.item.name,
+                      bgStatus: 'ready',
+                      bgError: undefined,
+                    }
+                  : s
+              ),
+            }
+          : prev
+      );
+      return data.item;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Không thể vẽ bối cảnh AI.';
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              segments: prev.segments.map((s) =>
+                s.id === segId ? { ...s, bgStatus: 'error', bgError: message } : s
+              ),
+            }
+          : prev
+      );
+      return null;
+    }
+  };
+
+  const generateAllBackgroundsForProject = async (targetProject: StoryProject) => {
+    setIsGeneratingBackgrounds(true);
+    try {
+      const generatedByName = new Map<string, SavedBackgroundItem>();
+      for (const seg of targetProject.segments) {
+        if (seg.customBackgroundUrl) continue;
+        const nameKey = (seg.customBackgroundName || '').trim().toLowerCase();
+        if (nameKey && generatedByName.has(nameKey)) {
+          const cached = generatedByName.get(nameKey)!;
+          setProject((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  segments: prev.segments.map((s) =>
+                    s.id === seg.id
+                      ? {
+                          ...s,
+                          customBackgroundId: cached.id,
+                          customBackgroundUrl: cached.imageUrl,
+                          customBackgroundName: cached.name,
+                          bgStatus: 'ready',
+                          bgError: undefined,
+                        }
+                      : s
+                  ),
+                }
+              : prev
+          );
+          continue;
+        }
+        const item = await generateSegmentBackground(targetProject, seg.id, false);
+        if (item && nameKey) {
+          generatedByName.set(nameKey, item);
+        }
+      }
+    } finally {
+      setIsGeneratingBackgrounds(false);
+    }
+  };
+
+  const handleRegenerateCustomProp = async (segId: string) => {
+    if (!project) return;
+    const seg = project.segments.find((s) => s.id === segId);
+    if (!seg) return;
+    const propName = seg.customPropName?.trim() || `Đạo cụ cảnh ${seg.index}`;
+    const propDesc =
+      seg.customPropDescription?.trim() ||
+      `${propName} trong cảnh "${seg.beatLabel}" của truyện dân gian "${project.storyTitle}"`;
+
+    setRegeneratingPropSegId(segId);
+    setErrorMsg(null);
+    try {
+      const data = await fetchJsonSafe<{ svgMarkup: string }>('/api/assets/generate-custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'prop',
+          name: propName,
+          description: propDesc,
+        }),
+      });
+      if (data.svgMarkup) {
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                segments: prev.segments.map((s) =>
+                  s.id === segId
+                    ? {
+                        ...s,
+                        sceneProp: 'custom_svg',
+                        customPropName: propName,
+                        customPropDescription: propDesc,
+                        customPropSvg: data.svgMarkup,
+                      }
+                    : s
+                ),
+              }
+            : prev
+        );
+        setCustomAssets((prev) => {
+          const filtered = prev.filter(
+            (a) => !(a.kind === 'prop' && a.name.toLowerCase().trim() === propName.toLowerCase())
+          );
+          return [
+            {
+              id: `asset_prop_${Date.now()}_${segId}`,
+              kind: 'prop',
+              name: propName,
+              description: propDesc,
+              svgMarkup: data.svgMarkup,
+              createdAt: new Date().toISOString(),
+            },
+            ...filtered,
+          ];
+        });
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể vẽ lại đạo cụ AI.');
+    } finally {
+      setRegeneratingPropSegId(null);
+    }
+  };
 
   const generateSegmentAudio = async (
     targetProject: StoryProject,
@@ -485,7 +700,7 @@ export default function App() {
               id: `asset_prop_${Date.now()}_${seg.id}`,
               kind: 'prop',
               name: propName,
-              description: `Đạo cụ truyện ${generatedProject.storyTitle}`,
+              description: seg.customPropDescription || `Đạo cụ truyện ${generatedProject.storyTitle}`,
               svgMarkup: seg.customPropSvg,
               createdAt: new Date().toISOString(),
             });
@@ -501,8 +716,11 @@ export default function App() {
       setActiveTab('storyboard');
       setIsGeneratingStory(false);
 
-      // Immediately synthesize Northern Vietnamese voiceover for every segment
-      await generateAllAudioForProject(generatedProject);
+      // Immediately generate/reuse AI backgrounds and Northern Vietnamese voiceover in parallel
+      await Promise.all([
+        generateAllBackgroundsForProject(generatedProject),
+        generateAllAudioForProject(generatedProject),
+      ]);
     } catch (err) {
       setIsGeneratingStory(false);
       setErrorMsg(err instanceof Error ? err.message : 'Đã có lỗi xảy ra khi tạo truyện.');
@@ -534,7 +752,7 @@ export default function App() {
   const handleUpdateLine = (
     segId: string,
     lineId: string,
-    field: 'text' | 'subtitleText',
+    field: 'text' | 'subtitleText' | 'action' | 'emotion',
     value: string
   ) => {
     setProject((prev) =>
@@ -636,6 +854,12 @@ export default function App() {
   const isGeneratingAnyTts =
     isGeneratingAudio || Boolean(project?.segments.some((s) => s.ttsStatus === 'generating'));
 
+  const isGeneratingAnyBg =
+    isGeneratingBackgrounds || Boolean(project?.segments.some((s) => s.bgStatus === 'generating'));
+
+  const activeSegment =
+    project?.segments.find((s) => s.id === activeSegmentId) ?? project?.segments[0] ?? null;
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F5F7] text-slate-900">
       <Header
@@ -707,6 +931,7 @@ export default function App() {
             {activeTab === 'storyboard' && project && (
               <StoryboardEditor
                 project={project}
+                savedBackgrounds={savedBackgrounds}
                 activeSegmentId={activeSegmentId}
                 onSelectSegment={setActiveSegmentId}
                 onUpdateSegment={handleUpdateSegment}
@@ -714,6 +939,61 @@ export default function App() {
                 onRegenerateTts={(segId) => generateSegmentAudio(project, segId)}
                 onGenerateAllTts={() => generateAllAudioForProject(project)}
                 isGeneratingAnyTts={isGeneratingAnyTts}
+                onGenerateBackground={(segId, forceNew) =>
+                  generateSegmentBackground(project, segId, Boolean(forceNew))
+                }
+                onGenerateAllBackgrounds={() => generateAllBackgroundsForProject(project)}
+                isGeneratingAnyBg={isGeneratingAnyBg}
+                onRegenerateCustomProp={handleRegenerateCustomProp}
+                regeneratingPropSegId={regeneratingPropSegId}
+              />
+            )}
+
+            {activeTab === 'backgrounds' && (
+              <BackgroundLibraryView
+                backgrounds={savedBackgrounds}
+                activeSegmentLabel={
+                  activeSegment
+                    ? `Cảnh ${activeSegment.index}: ${activeSegment.beatLabel}`
+                    : undefined
+                }
+                activeSegmentBgId={activeSegment?.customBackgroundId}
+                onBackgroundCreated={upsertSavedBackground}
+                onBackgroundDeleted={(id) => {
+                  setSavedBackgrounds((prev) => prev.filter((b) => b.id !== id));
+                  setProject((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          segments: prev.segments.map((s) =>
+                            s.customBackgroundId === id
+                              ? {
+                                  ...s,
+                                  customBackgroundId: undefined,
+                                  customBackgroundUrl: undefined,
+                                  bgStatus: 'idle',
+                                }
+                              : s
+                          ),
+                        }
+                      : prev
+                  );
+                }}
+                onApplyToActiveSegment={
+                  activeSegment
+                    ? (item) => {
+                        handleUpdateSegment(activeSegment.id, {
+                          customBackgroundId: item.id,
+                          customBackgroundUrl: item.imageUrl,
+                          customBackgroundName: item.name,
+                          backgroundPrompt: item.prompt || activeSegment.backgroundPrompt,
+                          bgStatus: 'ready',
+                          bgError: undefined,
+                        });
+                        setActiveSegmentId(activeSegment.id);
+                      }
+                    : undefined
+                }
               />
             )}
 

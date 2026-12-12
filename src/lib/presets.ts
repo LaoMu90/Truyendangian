@@ -1,5 +1,7 @@
 import type {
+  ActionType,
   CharacterForm,
+  EmotionType,
   PacingMode,
   ScenePropId,
   SettingId,
@@ -96,7 +98,13 @@ export const SCENE_PROP_CATALOG: Record<ScenePropId, string> = {
   coconut_shell: 'Gáo dừa / Quả dừa',
   royal_feast: 'Mâm cỗ / Bát chả',
   bamboo_flute: 'Ống sáo trúc',
-  magic_carambola: 'Cây khế / Túi ba gang',
+  magic_carambola: 'Cây khế chín vàng',
+  gold_bag: 'Túi ba gang đựng vàng',
+  magic_axe: 'Rìu vàng & Rìu bạc',
+  bamboo_tree: 'Cây tre trăm đốt',
+  rice_mortar: 'Cối giã gạo / Thúng thóc',
+  royal_shoe: 'Chiếc hài gấm thêu vàng',
+  fishing_basket: 'Giỏ tre bắt cua cá',
   ox_cart: 'Con trâu cày',
   painting_scroll: 'Cuộn tranh vẽ',
   wooden_sign: 'Biển gỗ bán cá',
@@ -105,6 +113,36 @@ export const SCENE_PROP_CATALOG: Record<ScenePropId, string> = {
   stone_well: 'Giếng nước đá làng quê',
   well_goby_fish: 'Giếng nước & Cá bống (Tấm Cám)',
   custom_svg: 'Đạo cụ tự tạo (AI)',
+};
+
+export const ACTION_CATALOG: Record<ActionType, string> = {
+  talking: 'Nói chuyện',
+  pointing: 'Chỉ trỏ',
+  walking: 'Bước đi',
+  running: 'Chạy hớt hải',
+  laughing: 'Cười nghiêng ngả',
+  thinking: 'Gãi đầu suy nghĩ',
+  bowing: 'Cúi chào lễ phép',
+  kneeling: 'Quỳ lạy / Bẩm báo',
+  cheering: 'Giơ tay reo mừng',
+  using_prop: 'Dùng đạo cụ đang cầm',
+  reaching_prop: 'Vươn tay sờ / chạm đạo cụ cảnh',
+  fanning: 'Phẩy quạt giấy',
+  swinging_cane: 'Vung gậy trúc',
+  reading_scroll: 'Mở chiếu chỉ / Cuộn giấy đọc',
+  smoking_pipe: 'Rít điếu cày phả khói',
+  counting_coins: 'Đếm / tung túi tiền vàng',
+  carrying_load: 'Gánh đòn gánh quang gánh',
+  painting: 'Múa bút lông vẽ chữ',
+};
+
+export const EMOTION_CATALOG: Record<EmotionType, string> = {
+  funny: 'Hóm hỉnh',
+  proud: 'Hãnh diện',
+  shocked: 'Ngỡ ngàng',
+  angry: 'Tức giận',
+  whisper: 'Thì thầm',
+  laugh: 'Cười sảng khoái',
 };
 
 export const STORY_PRESETS: StoryPreset[] = [
