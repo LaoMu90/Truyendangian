@@ -14,6 +14,7 @@ import type {
   CustomAssetItem,
   PacingMode,
   SavedBackgroundItem,
+  SavedCharacterSprite,
   StoryProject,
   StorySegment,
   VoiceName,
@@ -330,6 +331,7 @@ export default function App() {
   const [apiConfig, setApiConfig] = useState<ApiConfigState | null>(null);
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [savedBackgrounds, setSavedBackgrounds] = useState<SavedBackgroundItem[]>([]);
+  const [savedSprites, setSavedSprites] = useState<SavedCharacterSprite[]>([]);
   const [isGeneratingBackgrounds, setIsGeneratingBackgrounds] = useState(false);
   const [regeneratingPropSegId, setRegeneratingPropSegId] = useState<string | null>(null);
 
@@ -341,6 +343,11 @@ export default function App() {
       });
     fetchJsonSafe<{ items: SavedBackgroundItem[] }>('/api/backgrounds')
       .then((res) => setSavedBackgrounds(Array.isArray(res.items) ? res.items : []))
+      .catch(() => {
+        // Ignore initial load error
+      });
+    fetchJsonSafe<{ items: SavedCharacterSprite[] }>('/api/characters/library')
+      .then((res) => setSavedSprites(Array.isArray(res.items) ? res.items : []))
       .catch(() => {
         // Ignore initial load error
       });
@@ -361,6 +368,10 @@ export default function App() {
     try {
       const stripped: StoryProject = {
         ...project,
+        characters: project.characters.map((c) => ({
+          ...c,
+          spriteStatus: c.spriteStatus === 'generating' ? 'idle' : c.spriteStatus,
+        })),
         segments: project.segments.map((s) => ({
           ...s,
           audioBase64: undefined,
@@ -376,6 +387,89 @@ export default function App() {
 
   const upsertSavedBackground = (item: SavedBackgroundItem) => {
     setSavedBackgrounds((prev) => [item, ...prev.filter((b) => b.id !== item.id)]);
+  };
+
+  const upsertSavedSprite = (item: SavedCharacterSprite) => {
+    setSavedSprites((prev) => [item, ...prev.filter((s) => s.id !== item.id)]);
+  };
+
+  const handleGenerateCharacterSprite = async (charId: string, forceNew = false) => {
+    if (!project) return;
+    const ch = project.characters.find((c) => c.id === charId);
+    if (!ch) return;
+
+    setProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            characters: prev.characters.map((c) =>
+              c.id === charId ? { ...c, spriteStatus: 'generating', spriteError: undefined } : c
+            ),
+          }
+        : prev
+    );
+
+    try {
+      const promptDesc = [
+        ch.role,
+        ch.personality,
+        `trang phục ${ch.outfitStyle}`,
+        ch.hatStyle !== 'none' ? `đội ${ch.hatStyle}` : '',
+        ch.hasDarkGlasses ? 'đeo kính râm tròn gọng vàng' : '',
+        ch.prop !== 'none' ? `cầm ${ch.prop}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      const data = await fetchJsonSafe<{ ok: boolean; item: SavedCharacterSprite }>(
+        '/api/characters/generate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            spriteId: forceNew ? undefined : ch.customSpriteId,
+            name: ch.name,
+            role: ch.role,
+            prompt: promptDesc,
+            gender: ch.gender,
+            ageGroup: ch.ageGroup,
+            forceNew,
+          }),
+        }
+      );
+
+      upsertSavedSprite(data.item);
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === charId
+                  ? {
+                      ...c,
+                      customSpriteId: data.item.id,
+                      customSpriteUrl: data.item.imageUrl,
+                      spriteStatus: 'ready',
+                      spriteError: undefined,
+                    }
+                  : c
+              ),
+            }
+          : prev
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Không thể vẽ nhân vật AI Chibi.';
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === charId ? { ...c, spriteStatus: 'error', spriteError: message } : c
+              ),
+            }
+          : prev
+      );
+    }
   };
 
   const generateSegmentBackground = async (
@@ -1000,8 +1094,31 @@ export default function App() {
             {activeTab === 'characters' && (
               <CharacterBibleView
                 characters={project?.characters ?? []}
+                savedSprites={savedSprites}
                 customAssets={customAssets}
                 onUpdateCharacter={handleUpdateCharacter}
+                onGenerateCharacterSprite={handleGenerateCharacterSprite}
+                onSpriteCreated={upsertSavedSprite}
+                onSpriteDeleted={(id) => {
+                  setSavedSprites((prev) => prev.filter((s) => s.id !== id));
+                  setProject((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          characters: prev.characters.map((c) =>
+                            c.customSpriteId === id
+                              ? {
+                                  ...c,
+                                  customSpriteId: undefined,
+                                  customSpriteUrl: undefined,
+                                  spriteStatus: 'idle',
+                                }
+                              : c
+                          ),
+                        }
+                      : prev
+                  );
+                }}
                 onAddCustomAsset={(asset) => setCustomAssets((prev) => [asset, ...prev])}
                 onRemoveCustomAsset={(assetId) =>
                   setCustomAssets((prev) => prev.filter((a) => a.id !== assetId))

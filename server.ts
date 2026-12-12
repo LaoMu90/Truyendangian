@@ -45,6 +45,13 @@ import {
   resolveBackgroundFilePath,
   saveBackgroundToLibrary,
 } from './server/backgroundLibrary.ts';
+import {
+  deleteSavedCharacter,
+  findMatchingSavedCharacter,
+  listSavedCharacters,
+  resolveCharacterFilePath,
+  saveCharacterToLibrary,
+} from './server/characterLibrary.ts';
 
 // Load any UI-saved API configuration before handling requests
 applyStoredApiConfigToEnv();
@@ -776,11 +783,243 @@ STRICT REQUIREMENTS:
     }
   });
 
+  // =========================================================================
+  // Reusable AI Character Sprite Library (Mẫu 2: Chibi Dân Gian Hài Hước)
+  // =========================================================================
+  app.get('/api/characters/library', (_req, res) => {
+    res.json({ items: listSavedCharacters() });
+  });
+
+  app.get('/api/characters/file/:fileName', (req, res) => {
+    const filePath = resolveCharacterFilePath(req.params.fileName);
+    if (!filePath) {
+      res.status(404).json({ error: 'Không tìm thấy ảnh nhân vật.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(filePath);
+  });
+
+  app.post('/api/characters/upload', (req, res) => {
+    try {
+      const { name, role = '', gender = 'male', ageGroup = 'adult', dataUrl } = req.body ?? {};
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+        res.status(400).json({ error: 'File tải lên phải là hình ảnh hợp lệ (PNG, JPG, WebP, SVG).' });
+        return;
+      }
+      const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'Dữ liệu ảnh base64 không hợp lệ.' });
+        return;
+      }
+      const mimeType = match[1];
+      const buffer = Buffer.from(match[2], 'base64');
+      if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
+        res.status(400).json({ error: 'Kích thước ảnh nhân vật không hợp lệ (tối đa 15MB).' });
+        return;
+      }
+      const item = saveCharacterToLibrary({
+        name: typeof name === 'string' && name.trim() ? name.trim() : 'Nhân vật tải lên',
+        role: typeof role === 'string' ? role : '',
+        prompt: '',
+        gender: gender === 'female' ? 'female' : 'male',
+        ageGroup: ['child', 'young', 'adult', 'elder'].includes(ageGroup) ? ageGroup : 'adult',
+        source: 'upload',
+        mimeType,
+        buffer,
+      });
+      res.json({ ok: true, item });
+    } catch (err) {
+      console.error('Error uploading character sprite:', err);
+      res.status(500).json({ error: 'Không thể lưu ảnh nhân vật tải lên.' });
+    }
+  });
+
+  app.delete('/api/characters/library/:id', (req, res) => {
+    const removed = deleteSavedCharacter(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Không tìm thấy nhân vật cần xóa.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  async function generateChibiCharacterSpriteMedia(options: {
+    name: string;
+    role: string;
+    prompt: string;
+    gender: string;
+    ageGroup: string;
+  }): Promise<{ buffer: Buffer; mimeType: string; source: 'ai-image' | 'ai-svg' }> {
+    const imagePrompt = `Single full-body standing character sprite of Vietnamese folk comedy character "${options.name}" (${options.role}).
+Visual description: ${options.prompt || options.role || options.name}.
+Gender: ${options.gender}, Age group: ${options.ageGroup}.
+ART STYLE (STRICT — Mẫu 2 Chibi Dân Gian):
+- Adorable 2-head-tall CHIBI Vietnamese folk comedy cartoon illustration for viral YouTube Shorts.
+- Big expressive sparkling anime-cartoon eyes, rosy blushed cheeks with subtle blush lines, crisp warm dark-brown ink outlines (#2A1B16), smooth vibrant cel-shading, authentic traditional Vietnamese folk costume details (chữ Thọ brocade motifs, yếm đào / áo tứ thân / áo dài ngũ thân / khăn xếp / nón lá).
+- Full body front-facing standing pose centered in frame with feet clearly visible.
+COMPOSITION FOR AUTOMATIC CUTOUT (CRITICAL):
+- Solid pure flat #FFFFFF white background ONLY (NO scenery, NO background props, NO ground shadow, NO border, NO text, NO watermark).
+- Only ONE single character in the image.`;
+
+    const ttsKeys = loadTtsApiKeys();
+    const ttsBase = loadTtsBaseUrl();
+    const mainKeys = loadGeminiApiKeys();
+    const mainBase = loadGeminiBaseUrl();
+
+    const googleImageKey =
+      (ttsKeys.length > 0 && (!ttsBase || /generativelanguage\.googleapis\.com/i.test(ttsBase))
+        ? ttsKeys[0]
+        : undefined) ||
+      (mainKeys.length > 0 && (!mainBase || /generativelanguage\.googleapis\.com/i.test(mainBase))
+        ? mainKeys[0]
+        : undefined);
+
+    // Tier 1: Google Gemini Native Image generation
+    if (googleImageKey) {
+      const imageModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+      const client = createGeminiClient(googleImageKey, undefined, true);
+      for (const imgModel of imageModels) {
+        try {
+          const imgRes = await client.models.generateContent({
+            model: imgModel,
+            contents: imagePrompt,
+            config: {
+              responseModalities: ['IMAGE', 'TEXT'],
+            },
+          });
+          const part = imgRes.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
+          if (part?.inlineData?.data) {
+            return {
+              buffer: Buffer.from(part.inlineData.data, 'base64'),
+              mimeType: part.inlineData.mimeType || 'image/png',
+              source: 'ai-image',
+            };
+          }
+        } catch (err) {
+          console.log(`[CharGen] Google image model ${imgModel} skipped:`, err instanceof Error ? err.message : err);
+        }
+      }
+    }
+
+    // Tier 2: OpenAI-compatible /v1/images/generations
+    if (mainKeys.length > 0 && mainBase && !/generativelanguage\.googleapis\.com/i.test(mainBase)) {
+      const openAiBase = resolveOpenAiBaseUrl(mainBase);
+      if (openAiBase) {
+        try {
+          const r = await fetch(`${openAiBase}/images/generations`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${mainKeys[0]}`,
+            },
+            body: JSON.stringify({
+              model: 'gpt-image-1',
+              prompt: imagePrompt,
+              size: '1024x1024',
+              response_format: 'b64_json',
+            }),
+          });
+          if (r.ok) {
+            const j: any = await r.json();
+            const b64 = j?.data?.[0]?.b64_json;
+            const imgUrl = j?.data?.[0]?.url;
+            if (b64) {
+              return { buffer: Buffer.from(b64, 'base64'), mimeType: 'image/png', source: 'ai-image' };
+            }
+            if (imgUrl) {
+              const dl = await fetch(imgUrl);
+              if (dl.ok) {
+                return {
+                  buffer: Buffer.from(await dl.arrayBuffer()),
+                  mimeType: dl.headers.get('content-type') || 'image/png',
+                  source: 'ai-image',
+                };
+              }
+            }
+          }
+        } catch (err) {
+          console.log('[CharGen] OpenAI image endpoint skipped:', err instanceof Error ? err.message : err);
+        }
+      }
+    }
+
+    // Tier 3: Rich transparent Chibi Dân Gian (Mẫu 2) SVG via configured text model (works with starimg!)
+    const svgMarkup = await generateFolkSvgMarkup(
+      options.name,
+      `${options.role}. ${options.prompt}. Gender: ${options.gender}, Age: ${options.ageGroup}`,
+      'character',
+      false
+    );
+    let cleaned = svgMarkup
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/\son\w+="[^"]*"/gi, '');
+    if (!cleaned.includes('xmlns=')) {
+      cleaned = cleaned.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    return {
+      buffer: Buffer.from(cleaned, 'utf8'),
+      mimeType: 'image/svg+xml',
+      source: 'ai-svg',
+    };
+  }
+
+  app.post('/api/characters/generate', async (req, res) => {
+    try {
+      const {
+        spriteId,
+        name,
+        role = '',
+        prompt = '',
+        gender = 'male',
+        ageGroup = 'adult',
+        forceNew = false,
+      } = req.body ?? {};
+      const cleanName = typeof name === 'string' && name.trim() ? name.trim() : 'Nhân vật dân gian';
+
+      if (!forceNew) {
+        const matched = findMatchingSavedCharacter({
+          id: typeof spriteId === 'string' ? spriteId : undefined,
+          name: cleanName,
+        });
+        if (matched) {
+          res.json({ ok: true, item: matched, reused: true });
+          return;
+        }
+      }
+
+      const generated = await generateChibiCharacterSpriteMedia({
+        name: cleanName,
+        role: typeof role === 'string' ? role : '',
+        prompt: typeof prompt === 'string' ? prompt : '',
+        gender: gender === 'female' ? 'female' : 'male',
+        ageGroup: ['child', 'young', 'adult', 'elder'].includes(ageGroup) ? ageGroup : 'adult',
+      });
+
+      const item = saveCharacterToLibrary({
+        name: cleanName,
+        role: typeof role === 'string' ? role : '',
+        prompt: typeof prompt === 'string' ? prompt : '',
+        gender: gender === 'female' ? 'female' : 'male',
+        ageGroup: ['child', 'young', 'adult', 'elder'].includes(ageGroup) ? ageGroup : 'adult',
+        source: generated.source,
+        mimeType: generated.mimeType,
+        buffer: generated.buffer,
+      });
+
+      res.json({ ok: true, item, reused: false });
+    } catch (err) {
+      console.error('Error generating character sprite:', err);
+      const { status, message } = extractGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
     if (kind === 'prop') {
-      return `<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="130" cy="222" rx="76" ry="18" fill="#00000028"/><rect x="52" y="72" width="156" height="130" rx="22" fill="#D97706" stroke="#1E1B18" stroke-width="5"/><path d="M52 108 H208" stroke="#1E1B18" stroke-width="5"/><rect x="108" y="96" width="44" height="36" rx="8" fill="#FDE68A" stroke="#1E1B18" stroke-width="4.5"/><circle cx="130" cy="114" r="6" fill="#1E1B18"/></svg>`;
+      return `<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="130" cy="222" rx="76" ry="18" fill="#00000028"/><rect x="52" y="72" width="156" height="130" rx="22" fill="#D97706" stroke="#2A1B16" stroke-width="5"/><path d="M52 108 H208" stroke="#2A1B16" stroke-width="5"/><rect x="108" y="96" width="44" height="36" rx="8" fill="#FDE68A" stroke="#2A1B16" stroke-width="4.5"/><circle cx="130" cy="114" r="6" fill="#2A1B16"/></svg>`;
     }
-    return `<svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg"><ellipse cx="120" cy="296" rx="54" ry="12" fill="#00000022"/><path d="M74 286 L84 185 Q120 172 156 185 L166 286 Z" fill="#B45309" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/><circle cx="120" cy="126" r="56" fill="#F0C29C" stroke="#1E1B18" stroke-width="4"/><circle cx="101" cy="120" r="7" fill="#1E1B18"/><circle cx="139" cy="120" r="7" fill="#1E1B18"/><path d="M98 145 Q120 163 142 145" fill="none" stroke="#1E1B18" stroke-width="4" stroke-linecap="round"/><path d="M62 96 Q120 50 178 96 Z" fill="#92400E" stroke="#1E1B18" stroke-width="4" stroke-linejoin="round"/></svg>`;
+    return `<svg viewBox="0 0 260 340" xmlns="http://www.w3.org/2000/svg"><ellipse cx="130" cy="316" rx="56" ry="13" fill="#00000022"/><path d="M76 306 L88 192 Q130 176 172 192 L184 306 Z" fill="#B45309" stroke="#2A1B16" stroke-width="4.5" stroke-linejoin="round"/><circle cx="130" cy="122" r="62" fill="#F9D5B5" stroke="#2A1B16" stroke-width="4.5"/><circle cx="106" cy="120" r="10" fill="#2A1B16"/><circle cx="102" cy="116" r="3" fill="#FFFFFF"/><circle cx="154" cy="120" r="10" fill="#2A1B16"/><circle cx="150" cy="116" r="3" fill="#FFFFFF"/><ellipse cx="92" cy="138" rx="11" ry="7" fill="#F472B6" fill-opacity="0.4"/><ellipse cx="168" cy="138" rx="11" ry="7" fill="#F472B6" fill-opacity="0.4"/><path d="M114 148 Q130 162 146 148" fill="none" stroke="#2A1B16" stroke-width="4" stroke-linecap="round"/><path d="M64 96 Q130 40 196 96 Z" fill="#92400E" stroke="#2A1B16" stroke-width="4.5" stroke-linejoin="round"/></svg>`;
   }
 
   async function generateFolkSvgMarkup(
@@ -791,17 +1030,17 @@ STRICT REQUIREMENTS:
   ): Promise<string> {
     const prompt =
       kind === 'character'
-        ? `Create a clean, expressive 2D Vietnamese folk cartoon vector illustration of the character "${name}" (${description}).
+        ? `Create an adorable, high-craft 2D CHIBI Vietnamese folk comedy vector character illustration of "${name}" (${description}) in modern cel-shaded Vietnamese Dong Ho cartoon style.
 Requirements:
-- Return ONLY raw valid <svg viewBox="0 0 240 320" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary).
-- Center the full-body character cleanly inside x=20..220, y=15..305 with feet/base near y=300.
-- Use bold dark ink outlines (stroke="#1E1B18" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round") and warm vibrant folk cartoon fills (like Dong Ho folk art).
-- Give the character expressive cartoon eyes and personality matching Vietnamese folklore.`
+- Return ONLY raw valid <svg viewBox="0 0 260 340" xmlns="http://www.w3.org/2000/svg">...</svg> markup with TRANSPARENT background (NO background rectangle, NO markdown fences, NO text).
+- Use adorable 2.2-head-tall CHIBI proportions: big cute rounded head (centered near x=130, y=118, radius ~62), compact expressive body with traditional Vietnamese folk outfit & held prop, cute upturned folk shoes near y=316.
+- Include <defs> linear/radial gradients for soft cel-shading on skin, glossy hair highlight arc, rosy blushed cheeks, big sparkling dark-brown eyes with white catchlights, crisp warm espresso ink outlines (stroke="#2A1B16" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round"), and authentic Vietnamese folk patterns (chữ Thọ brocade, yếm đào, khăn xếp, nón lá).
+- Use 25-55 clean detailed SVG shapes so the character looks studio-quality and charming.`
         : `Create a super clear, iconic, high-contrast 2D Vietnamese folk cartoon vector illustration of the story prop/object "${name}" (${description}).
 Requirements:
 - Return ONLY raw valid <svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">...</svg> markup (no markdown fences, no commentary, NO text labels).
 - Make the object large, unmistakable, and centered cleanly inside x=22..238, y=22..225 (filling ~78% of the canvas so viewers instantly recognize it on a mobile YouTube Shorts screen).
-- Add a soft ground shadow ellipse near y=230, crisp bold dark ink outlines (stroke="#1E1B18" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"), warm vibrant traditional Dong Ho folk colors, and subtle highlight/shading layers (<defs> gradients or layered inner highlights).
+- Add a soft ground shadow ellipse near y=230, crisp bold dark ink outlines (stroke="#2A1B16" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"), warm vibrant traditional Dong Ho folk colors, and subtle highlight/shading layers (<defs> gradients or layered inner highlights).
 - Use rich distinctive visual details (at least 12-25 clean SVG paths/shapes) so the prop looks handcrafted and vivid, never a plain box or blob.`;
 
     const { primaryModel, fallbackModel } = resolveModelConfig();
@@ -1304,12 +1543,18 @@ NHIỆM VỤ BẮT BUỘC:
             }
           }
 
+          const charName = c.name || `Nhân vật ${idx + 1}`;
+          const matchedSavedSprite = findMatchingSavedCharacter({ name: charName });
+
           return {
             id: c.id || `char_${idx + 1}`,
-            name: c.name || `Nhân vật ${idx + 1}`,
+            name: charName,
             role: c.role || 'Nhân vật dân gian',
             characterForm: form,
             customSvgMarkup,
+            customSpriteId: matchedSavedSprite?.id,
+            customSpriteUrl: matchedSavedSprite?.imageUrl,
+            spriteStatus: matchedSavedSprite ? 'ready' : 'idle',
             isAutoCreated,
             gender,
             ageGroup,

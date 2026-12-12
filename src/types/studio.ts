@@ -117,6 +117,10 @@ export interface CharacterDNA {
   role: string;
   characterForm: CharacterForm;
   customSvgMarkup?: string;
+  customSpriteId?: string;
+  customSpriteUrl?: string;
+  spriteStatus?: 'idle' | 'generating' | 'ready' | 'error';
+  spriteError?: string;
   isAutoCreated?: boolean;
   gender: 'male' | 'female';
   ageGroup: 'child' | 'young' | 'adult' | 'elder';
@@ -133,6 +137,20 @@ export interface CharacterDNA {
   northernTrait: string;
   voiceName: VoiceName;
   voiceStylePrompt: string;
+}
+
+export interface SavedCharacterSprite {
+  id: string;
+  name: string;
+  role: string;
+  prompt: string;
+  gender: 'male' | 'female';
+  ageGroup: 'child' | 'young' | 'adult' | 'elder';
+  source: 'ai-image' | 'ai-svg' | 'upload';
+  mimeType: string;
+  fileName: string;
+  imageUrl: string;
+  createdAt: string;
 }
 
 export interface CustomAssetItem {
