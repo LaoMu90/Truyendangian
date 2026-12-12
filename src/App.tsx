@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ApiSettingsModal, type ApiConfigState } from './components/ApiSettingsModal';
 import { CharacterBibleView } from './components/CharacterBibleView';
 import { Header, type StudioTab } from './components/Header';
 import { ShortsPreviewPlayer } from './components/ShortsPreviewPlayer';
@@ -312,6 +313,16 @@ export default function App() {
     percent: 0,
     message: '',
   });
+  const [apiConfig, setApiConfig] = useState<ApiConfigState | null>(null);
+  const [isApiModalOpen, setIsApiModalOpen] = useState(false);
+
+  useEffect(() => {
+    fetchJsonSafe<ApiConfigState>('/api/settings/api-config')
+      .then((cfg) => setApiConfig(cfg))
+      .catch(() => {
+        // Ignore initial load error
+      });
+  }, []);
 
   // Save custom asset library to localStorage
   useEffect(() => {
@@ -633,7 +644,28 @@ export default function App() {
         canExport={Boolean(project && project.segments.length > 0)}
         isExporting={isExporting}
         onExportClick={handleExportClick}
+        apiConfigured={Boolean(apiConfig?.configured)}
+        activeModelLabel={apiConfig?.effectivePrimaryModel || apiConfig?.model || 'Gemini'}
+        onOpenApiSettings={() => setIsApiModalOpen(true)}
       />
+
+      {apiConfig && !apiConfig.configured && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <span>
+              Chưa có <strong>API Key</strong>. Nhấn nút bên phải để nhập Google Gemini API Key hoặc Proxy bên thứ 3
+              (OpenAI /v1 như starimg) trước khi tạo truyện và giọng đọc.
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsApiModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors"
+            >
+              Cài đặt API Key ngay
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-[330px_1fr_340px] gap-6 items-start">
@@ -716,6 +748,18 @@ export default function App() {
           />
         </div>
       </main>
+
+      <ApiSettingsModal
+        isOpen={isApiModalOpen}
+        onClose={() => setIsApiModalOpen(false)}
+        config={apiConfig}
+        onConfigUpdated={(next) => {
+          setApiConfig(next);
+          if (next.configured && errorMsg?.includes('API Key')) {
+            setErrorMsg(null);
+          }
+        }}
+      />
     </div>
   );
 }

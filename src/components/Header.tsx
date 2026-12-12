@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react';
+import { Download, KeyRound } from 'lucide-react';
 
 export type StudioTab = 'storyboard' | 'characters' | 'youtube' | 'skill';
 
@@ -8,6 +8,9 @@ interface HeaderProps {
   canExport: boolean;
   isExporting: boolean;
   onExportClick: () => void;
+  apiConfigured: boolean;
+  activeModelLabel?: string;
+  onOpenApiSettings: () => void;
 }
 
 export function Header({
@@ -16,6 +19,9 @@ export function Header({
   canExport,
   isExporting,
   onExportClick,
+  apiConfigured,
+  activeModelLabel,
+  onOpenApiSettings,
 }: HeaderProps) {
   const navItems: { id: StudioTab; label: string }[] = [
     { id: 'storyboard', label: 'Kịch bản' },
@@ -26,7 +32,7 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5">
-      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
+      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4 sm:gap-8">
         <button
           type="button"
           onClick={() => onTabChange('storyboard')}
@@ -55,7 +61,32 @@ export function Header({
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenApiSettings}
+            title={
+              apiConfigured
+                ? `Đã cấu hình API (${activeModelLabel || 'Gemini'})`
+                : 'Chưa nhập API Key — Nhấn để cấu hình'
+            }
+            className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C81E1E] ${
+              apiConfigured
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                apiConfigured ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+              }`}
+            />
+            <KeyRound className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">
+              {apiConfigured ? activeModelLabel || 'API Key' : 'Nhập API Key'}
+            </span>
+          </button>
+
           <button
             type="button"
             disabled={!canExport || isExporting}
