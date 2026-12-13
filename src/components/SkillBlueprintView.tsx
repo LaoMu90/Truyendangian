@@ -1,18 +1,37 @@
-import { useState } from 'react';
-import { Check, Copy, Download, FolderArchive } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Download, FolderArchive, ImageDown } from 'lucide-react';
 import { getGithubSkillFiles } from '../lib/presets';
+import {
+  preloadProjectCustomAssets,
+  preloadSettingImages,
+  renderShortsThumbnail,
+} from '../lib/renderer';
 import { createZipBlob } from '../lib/zipExport';
 import type { StoryProject } from '../types/studio';
 
 export function YouTubePublishView({ project }: { project: StoryProject | null }) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!project) return;
+    let cancelled = false;
+    Promise.all([preloadSettingImages(), preloadProjectCustomAssets(project)]).then(() => {
+      if (!cancelled && thumbCanvasRef.current) {
+        renderShortsThumbnail(thumbCanvasRef.current, project);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project]);
 
   if (!project) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
         <h3 className="text-base font-bold text-slate-900 font-display">Chưa có thông tin đăng tải</h3>
         <p className="mt-2 text-sm text-slate-500">
-          Hãy tạo một truyện dân gian để nhận tiêu đề, mô tả, hashtag và câu ghim bình luận tối ưu cho YouTube Shorts.
+          Hãy tạo một truyện dân gian để nhận ảnh bìa Shorts, tiêu đề, mô tả, hashtag và câu ghim bình luận tối ưu.
         </p>
       </div>
     );
@@ -24,17 +43,63 @@ export function YouTubePublishView({ project }: { project: StoryProject | null }
     setTimeout(() => setCopiedField(null), 1800);
   };
 
+  const handleDownloadThumbnail = () => {
+    if (!thumbCanvasRef.current) return;
+    renderShortsThumbnail(thumbCanvasRef.current, project);
+    const dataUrl = thumbCanvasRef.current.toDataURL('image/png');
+    const slug = project.storyTitle
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${slug || 'truyen_dan_gian'}_thumbnail_shorts.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
   const fullDescription = `${project.youtubeMeta.description}\n\n${project.youtubeMeta.hashtags.join(' ')}`;
 
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-bold text-slate-900 font-display">
-          Bộ Thông Tin Đăng YouTube Shorts
+          Ảnh Bìa &amp; Thông Tin Đăng YouTube Shorts / TikTok
         </h2>
         <p className="text-xs text-slate-500">
-          Sao chép trực tiếp vào YouTube Studio khi tải lên file MP4 vừa xuất.
+          Tải ảnh bìa 9:16 tạo tự động (1080×1920 PNG) và sao chép mô tả chuẩn SEO trực tiếp vào YouTube Studio.
         </p>
+      </div>
+
+      {/* Live 9:16 Thumbnail Generator Card */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row items-center gap-5">
+        <div className="w-[156px] aspect-[9/16] rounded-xl overflow-hidden border border-amber-300 shadow-sm bg-slate-950 shrink-0">
+          <canvas
+            ref={thumbCanvasRef}
+            width={1080}
+            height={1920}
+            className="w-full h-full object-contain block"
+          />
+        </div>
+        <div className="flex-1 space-y-2.5 text-center sm:text-left">
+          <h3 className="text-sm font-bold text-slate-900">
+            Ảnh bìa Shorts / TikTok tự động (1080×1920)
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Tự động ghép nền cảnh truyện, đạo cụ nổi bật, nhân vật Chibi biểu cảm cao trào và tiêu đề 3D viền vàng/đỏ rực rỡ — sẵn sàng đăng kênh ngay không cần qua Canva.
+          </p>
+          <button
+            type="button"
+            onClick={handleDownloadThumbnail}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#C81E1E] hover:bg-[#A61717] rounded-lg transition-colors"
+          >
+            <ImageDown className="w-4 h-4" />
+            Tải ảnh bìa (.png) ngay
+          </button>
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
@@ -55,7 +120,7 @@ export function YouTubePublishView({ project }: { project: StoryProject | null }
 
         <div className="p-4 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700">Mô tả & Hashtags</span>
+            <span className="text-xs font-semibold text-slate-700">Mô tả &amp; Hashtags</span>
             <button
               type="button"
               onClick={() => copyText('desc', fullDescription)}

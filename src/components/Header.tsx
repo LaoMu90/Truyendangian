@@ -1,6 +1,6 @@
-import { Download, KeyRound } from 'lucide-react';
+import { Download, KeyRound, Save } from 'lucide-react';
 
-export type StudioTab = 'storyboard' | 'backgrounds' | 'characters' | 'youtube' | 'skill';
+export type StudioTab = 'storyboard' | 'projects' | 'backgrounds' | 'characters' | 'youtube' | 'skill';
 
 interface HeaderProps {
   activeTab: StudioTab;
@@ -11,6 +11,9 @@ interface HeaderProps {
   apiConfigured: boolean;
   activeModelLabel?: string;
   onOpenApiSettings: () => void;
+  savedProjectCount?: number;
+  isSavingProject?: boolean;
+  onSaveProjectClick?: () => void;
 }
 
 export function Header({
@@ -22,9 +25,13 @@ export function Header({
   apiConfigured,
   activeModelLabel,
   onOpenApiSettings,
+  savedProjectCount = 0,
+  isSavingProject = false,
+  onSaveProjectClick,
 }: HeaderProps) {
   const navItems: { id: StudioTab; label: string }[] = [
     { id: 'storyboard', label: 'Kịch bản' },
+    { id: 'projects', label: savedProjectCount > 0 ? `Dự án (${savedProjectCount})` : 'Dự án' },
     { id: 'backgrounds', label: 'Kho bối cảnh' },
     { id: 'characters', label: 'Nhân vật' },
     { id: 'youtube', label: 'Đăng Shorts' },
@@ -33,7 +40,7 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3.5">
-      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4 sm:gap-8">
+      <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4 sm:gap-6">
         <button
           type="button"
           onClick={() => onTabChange('storyboard')}
@@ -42,7 +49,7 @@ export function Header({
           Làng Cười Shorts
         </button>
 
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+        <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -62,7 +69,20 @@ export function Header({
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {onSaveProjectClick && (
+            <button
+              type="button"
+              disabled={!canExport || isSavingProject}
+              onClick={onSaveProjectClick}
+              title="Lưu dự án hiện tại lên ổ cứng"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Save className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden xl:inline">{isSavingProject ? 'Đang lưu...' : 'Lưu dự án'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenApiSettings}

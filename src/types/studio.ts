@@ -178,6 +178,21 @@ export interface SavedBackgroundItem {
   createdAt: string;
 }
 
+export type TransitionType = 'page_flip' | 'fade' | 'slide' | 'none';
+
+export interface SavedProjectSummary {
+  id: string;
+  storyTitle: string;
+  hookBanner: string;
+  segmentCount: number;
+  characterCount: number;
+  primarySettingId: SettingId;
+  previewBgUrl?: string;
+  transitionStyle?: TransitionType;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NarrationLine {
   id: string;
   speakerId: string; // 'narrator' or character id
@@ -186,6 +201,7 @@ export interface NarrationLine {
   subtitleText: string;
   emotion: EmotionType;
   action: ActionType;
+  comicStamp?: string;
   characterIdsOnScreen: string[];
 }
 
@@ -206,6 +222,7 @@ export interface StorySegment {
   customPropDescription?: string;
   customPropSvg?: string;
   cameraMotion: CameraMotion;
+  transition?: TransitionType;
   lines: NarrationLine[];
   audioBase64?: string;
   audioDurationSec?: number;
@@ -233,11 +250,13 @@ export interface StoryProject {
   targetDurationSec?: number;
   includeFolkMusic: boolean;
   folkMusicVolume: number;
+  transitionStyle?: TransitionType;
   characters: CharacterDNA[];
   primarySettingId: SettingId;
   segments: StorySegment[];
   youtubeMeta: YouTubeShortsMeta;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface StoryPreset {

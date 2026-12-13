@@ -52,6 +52,13 @@ import {
   resolveCharacterFilePath,
   saveCharacterToLibrary,
 } from './server/characterLibrary.ts';
+import {
+  deleteSavedProject,
+  duplicateSavedProject,
+  getSavedProject,
+  listSavedProjects,
+  saveProjectToLibrary,
+} from './server/projectLibrary.ts';
 
 // Load any UI-saved API configuration before handling requests
 applyStoredApiConfigToEnv();
@@ -1015,6 +1022,60 @@ COMPOSITION FOR AUTOMATIC CUTOUT (CRITICAL):
     }
   });
 
+  // =========================================================================
+  // Disk-Backed Multi-Project Manager API (/api/projects)
+  // =========================================================================
+  app.get('/api/projects', (_req, res) => {
+    res.json({ items: listSavedProjects() });
+  });
+
+  app.get('/api/projects/:id', (req, res) => {
+    const project = getSavedProject(req.params.id);
+    if (!project) {
+      res.status(404).json({ error: 'Không tìm thấy dự án trên ổ cứng.' });
+      return;
+    }
+    res.json({ ok: true, project });
+  });
+
+  app.post('/api/projects', (req, res) => {
+    try {
+      const { project } = req.body ?? {};
+      if (!project || typeof project !== 'object' || !Array.isArray(project.segments)) {
+        res.status(400).json({ error: 'Dữ liệu dự án không hợp lệ.' });
+        return;
+      }
+      const summary = saveProjectToLibrary(project);
+      res.json({ ok: true, item: summary });
+    } catch (err) {
+      console.error('Error saving project:', err);
+      res.status(500).json({ error: 'Không thể lưu dự án lên ổ cứng.' });
+    }
+  });
+
+  app.post('/api/projects/:id/duplicate', (req, res) => {
+    try {
+      const cloned = duplicateSavedProject(req.params.id);
+      if (!cloned) {
+        res.status(404).json({ error: 'Không tìm thấy dự án cần nhân bản.' });
+        return;
+      }
+      res.json({ ok: true, item: cloned.summary, project: cloned.project });
+    } catch (err) {
+      console.error('Error duplicating project:', err);
+      res.status(500).json({ error: 'Không thể nhân bản dự án.' });
+    }
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const removed = deleteSavedProject(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Không tìm thấy dự án cần xóa.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
     if (kind === 'prop') {
       return `<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg"><ellipse cx="130" cy="222" rx="76" ry="18" fill="#00000028"/><rect x="52" y="72" width="156" height="130" rx="22" fill="#D97706" stroke="#2A1B16" stroke-width="5"/><path d="M52 108 H208" stroke="#2A1B16" stroke-width="5"/><rect x="108" y="96" width="44" height="36" rx="8" fill="#FDE68A" stroke="#2A1B16" stroke-width="4.5"/><circle cx="130" cy="114" r="6" fill="#2A1B16"/></svg>`;
@@ -1690,6 +1751,7 @@ NHIỆM VỤ BẮT BUỘC:
         targetDurationSec: clampedDuration,
         includeFolkMusic: true,
         folkMusicVolume: 0.22,
+        transitionStyle: 'page_flip',
         primarySettingId,
         characters,
         segments,
@@ -1701,6 +1763,12 @@ NHIỆM VỤ BẮT BUỘC:
         },
         createdAt: new Date().toISOString(),
       };
+
+      try {
+        saveProjectToLibrary(project);
+      } catch (saveErr) {
+        console.warn('Could not auto-save generated project:', saveErr);
+      }
 
       res.json({ project });
     } catch (err) {

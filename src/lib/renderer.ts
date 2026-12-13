@@ -4181,33 +4181,161 @@ function getTimeOfDayTint(tod: TimeOfDay): string {
   }
 }
 
-export function renderShortsFrame(
+let transitionCanvasCache: HTMLCanvasElement | null = null;
+function getTransitionCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!transitionCanvasCache) {
+    transitionCanvasCache = document.createElement('canvas');
+    transitionCanvasCache.width = SHORTS_WIDTH;
+    transitionCanvasCache.height = SHORTS_HEIGHT;
+  }
+  return transitionCanvasCache;
+}
+
+function easeInOutCubic(x: number): number {
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+function resolveComicPopStamp(
+  line: TimelinePlan['timedLines'][number]['line'] | undefined,
+  segIndex: number,
+  isLastSeg: boolean
+): { text: string; bgA: string; bgB: string; textCol: string } | null {
+  if (!line) return null;
+  const manual = (line.comicStamp ?? '').trim();
+  if (manual === '-' || manual.toLowerCase() === 'none') return null;
+
+  let text = manual;
+  const lower = `${line.text} ${line.subtitleText}`.toLowerCase();
+
+  if (!text) {
+    if (/(bậy nào|sai bét|nhầm to|không phải|láo toét)/.test(lower)) {
+      text = 'BẬY NÀO!';
+    } else if (/(toạc đầu|phang nhau|toang|chết dở|hỏng bét|rõ khổ)/.test(lower)) {
+      text = 'TOANG RỒI!';
+    } else if (/(hả\?|cái gì|trời ơi|ối giời|úi giời|kinh thế)/.test(lower)) {
+      text = 'HẢ?!';
+    } else if (/(khoan đã|dừng lại|chờ đã)/.test(lower)) {
+      text = 'KHOAN ĐÃ!';
+    } else if (line.emotion === 'angry') {
+      text = segIndex % 2 === 0 ? 'BẬY NÀO!' : 'CÃI CÙN!';
+    } else if (line.emotion === 'shocked') {
+      text = 'HẢ?!';
+    } else if (line.emotion === 'laugh' || line.action === 'cheering') {
+      text = isLastSeg ? 'TOANG RỒI!' : 'HAHAHA!';
+    } else if (
+      line.emotion === 'proud' &&
+      (line.action === 'reaching_prop' || line.action === 'pointing' || line.action === 'fanning')
+    ) {
+      text = 'CHUẨN LUÔN!';
+    }
+  }
+
+  if (!text) return null;
+
+  if (line.emotion === 'angry' || text.includes('BẬY') || text.includes('TOANG')) {
+    return { text: text.toUpperCase(), bgA: '#EF4444', bgB: '#B91C1C', textCol: '#FEF08A' };
+  }
+  if (line.emotion === 'shocked' || text.includes('HẢ')) {
+    return { text: text.toUpperCase(), bgA: '#F59E0B', bgB: '#EA580C', textCol: '#FFFFFF' };
+  }
+  return { text: text.toUpperCase(), bgA: '#FACC15', bgB: '#F59E0B', textCol: '#991B1B' };
+}
+
+function drawComicStarburstBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  stamp: { text: string; bgA: string; bgB: string; textCol: string },
+  elapsedSec: number,
+  tiltRad: number
+) {
+  // Snappy elastic pop-in during first 0.28s, gentle pulse after
+  const pop =
+    elapsedSec < 0.14
+      ? 0.25 + (elapsedSec / 0.14) * 0.9
+      : elapsedSec < 0.28
+      ? 1.15 - ((elapsedSec - 0.14) / 0.14) * 0.15
+      : 1 + Math.sin(elapsedSec * 7) * 0.035;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tiltRad);
+  ctx.scale(pop, pop);
+
+  ctx.font = '900 44px "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
+  const textW = Math.min(340, Math.max(170, ctx.measureText(stamp.text).width + 54));
+  const rxOuter = textW * 0.62;
+  const ryOuter = 74;
+  const spikes = 14;
+
+  // Drop shadow behind comic burst
+  ctx.save();
+  ctx.translate(6, 9);
+  ctx.fillStyle = 'rgba(20, 12, 8, 0.45)';
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i++) {
+    const a = (i * Math.PI) / spikes;
+    const rFactor = i % 2 === 0 ? 1 : 0.72;
+    const px = Math.cos(a) * rxOuter * rFactor;
+    const py = Math.sin(a) * ryOuter * rFactor;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Vibrant comic starburst body
+  const burstGrad = ctx.createRadialGradient(-12, -16, 10, 0, 0, rxOuter);
+  burstGrad.addColorStop(0, stamp.bgA);
+  burstGrad.addColorStop(1, stamp.bgB);
+  ctx.fillStyle = burstGrad;
+  ctx.strokeStyle = '#FFFBEB';
+  ctx.lineWidth = 7;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  for (let i = 0; i < spikes * 2; i++) {
+    const a = (i * Math.PI) / spikes;
+    const rFactor = i % 2 === 0 ? 1 : 0.72;
+    const px = Math.cos(a) * rxOuter * rFactor;
+    const py = Math.sin(a) * ryOuter * rFactor;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Outer warm espresso ink edge
+  ctx.strokeStyle = WARM_INK;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Bold 3D outlined Vietnamese punchline text
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = WARM_INK;
+  ctx.strokeText(stamp.text, 0, 2, textW - 22);
+  ctx.fillStyle = stamp.textCol;
+  ctx.fillText(stamp.text, 0, 2, textW - 22);
+
+  ctx.restore();
+}
+
+function renderSceneStage(
   ctx: CanvasRenderingContext2D,
   project: StoryProject,
-  timeline: TimelinePlan,
-  timeSec: number,
-  options?: { showSafeZone?: boolean }
+  segRange: TimelinePlan['segmentRanges'][number],
+  activeLineRange: TimelinePlan['timedLines'][number] | undefined,
+  timeSec: number
 ) {
   const W = SHORTS_WIDTH;
   const H = SHORTS_HEIGHT;
-
-  const activeSegRange =
-    timeline.segmentRanges.find((r) => timeSec >= r.startSec && timeSec < r.endSec) ??
-    timeline.segmentRanges[timeline.segmentRanges.length - 1];
-
-  const activeLineRange =
-    timeline.timedLines.find((l) => timeSec >= l.startSec && timeSec < l.endSec) ??
-    timeline.timedLines[timeline.timedLines.length - 1];
-
-  if (!activeSegRange) {
-    ctx.fillStyle = '#0F172A';
-    ctx.fillRect(0, 0, W, H);
-    return;
-  }
-
-  const seg = activeSegRange.segment;
-  const segDur = Math.max(0.5, activeSegRange.endSec - activeSegRange.startSec);
-  const segProgress = Math.max(0, Math.min(1, (timeSec - activeSegRange.startSec) / segDur));
+  const seg = segRange.segment;
+  const segDur = Math.max(0.5, segRange.endSec - segRange.startSec);
+  const segProgress = Math.max(0, Math.min(1, (timeSec - segRange.startSec) / segDur));
 
   ctx.save();
   ctx.fillStyle = '#1E293B';
@@ -4348,34 +4476,181 @@ export function renderShortsFrame(
   }
 
   ctx.restore();
+}
 
+export function renderShortsFrame(
+  ctx: CanvasRenderingContext2D,
+  project: StoryProject,
+  timeline: TimelinePlan,
+  timeSec: number,
+  options?: { showSafeZone?: boolean }
+) {
+  const W = SHORTS_WIDTH;
+  const H = SHORTS_HEIGHT;
+
+  const activeSegIdx = timeline.segmentRanges.findIndex(
+    (r) => timeSec >= r.startSec && timeSec < r.endSec
+  );
+  const resolvedSegIdx =
+    activeSegIdx >= 0 ? activeSegIdx : Math.max(0, timeline.segmentRanges.length - 1);
+  const activeSegRange = timeline.segmentRanges[resolvedSegIdx];
+
+  const activeLineRange =
+    timeline.timedLines.find((l) => timeSec >= l.startSec && timeSec < l.endSec) ??
+    timeline.timedLines[timeline.timedLines.length - 1];
+
+  if (!activeSegRange) {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, W, H);
+    return;
+  }
+
+  // Smooth Scene Transition during first 0.48s of every segment after segment 0
+  const transitionType = activeSegRange.segment.transition || project.transitionStyle || 'page_flip';
+  const TRANSITION_DUR = 0.48;
+  const elapsedInSeg = timeSec - activeSegRange.startSec;
+  const prevSegRange = resolvedSegIdx > 0 ? timeline.segmentRanges[resolvedSegIdx - 1] : null;
+  const offCanvas =
+    prevSegRange && transitionType !== 'none' && elapsedInSeg >= 0 && elapsedInSeg < TRANSITION_DUR
+      ? getTransitionCanvas()
+      : null;
+
+  if (prevSegRange && offCanvas && elapsedInSeg >= 0 && elapsedInSeg < TRANSITION_DUR) {
+    const p = easeInOutCubic(Math.max(0, Math.min(1, elapsedInSeg / TRANSITION_DUR)));
+    const prevEndTime = Math.max(prevSegRange.startSec, prevSegRange.endSec - 0.02);
+    const prevLineRange = timeline.timedLines
+      .filter((l) => l.segment.id === prevSegRange.segment.id)
+      .slice(-1)[0];
+
+    const offCtx = offCanvas.getContext('2d');
+    if (offCtx) {
+      renderSceneStage(offCtx, project, prevSegRange, prevLineRange, prevEndTime);
+    }
+
+    if (transitionType === 'fade') {
+      renderSceneStage(ctx, project, activeSegRange, activeLineRange, timeSec);
+      ctx.save();
+      ctx.globalAlpha = 1 - p;
+      ctx.drawImage(offCanvas, 0, 0);
+      ctx.restore();
+    } else if (transitionType === 'slide') {
+      const shiftX = Math.round(p * W);
+      ctx.save();
+      ctx.translate(W - shiftX, 0);
+      renderSceneStage(ctx, project, activeSegRange, activeLineRange, timeSec);
+      ctx.restore();
+
+      ctx.save();
+      ctx.drawImage(offCanvas, -shiftX, 0);
+      const seamX = W - shiftX;
+      const seamGrad = ctx.createLinearGradient(seamX - 42, 0, seamX + 12, 0);
+      seamGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+      seamGrad.addColorStop(0.78, 'rgba(15, 23, 42, 0.36)');
+      seamGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = seamGrad;
+      ctx.fillRect(seamX - 42, 0, 54, H);
+      ctx.restore();
+    } else {
+      // 'page_flip' — Lật trang truyện cổ tích (warm storybook page peel right-to-left)
+      renderSceneStage(ctx, project, activeSegRange, activeLineRange, timeSec);
+
+      const splitX = W * (1 - p);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, Math.max(0, splitX), H);
+      ctx.clip();
+      ctx.drawImage(offCanvas, 0, 0);
+      ctx.restore();
+
+      const shadowW = 110 * Math.sin(p * Math.PI);
+      if (shadowW > 2) {
+        const dropGrad = ctx.createLinearGradient(splitX, 0, splitX + shadowW, 0);
+        dropGrad.addColorStop(0, 'rgba(20, 12, 6, 0.45)');
+        dropGrad.addColorStop(1, 'rgba(20, 12, 6, 0)');
+        ctx.fillStyle = dropGrad;
+        ctx.fillRect(splitX, 0, shadowW, H);
+      }
+
+      const curlW = Math.min(180, Math.max(14, Math.sin(p * Math.PI) * 195));
+      const curlLeft = Math.max(0, splitX - curlW);
+      const curlGrad = ctx.createLinearGradient(curlLeft, 0, splitX, 0);
+      curlGrad.addColorStop(0, 'rgba(180, 145, 95, 0.92)');
+      curlGrad.addColorStop(0.35, 'rgba(255, 250, 235, 0.98)');
+      curlGrad.addColorStop(0.75, 'rgba(245, 232, 200, 0.96)');
+      curlGrad.addColorStop(1, 'rgba(146, 108, 66, 0.85)');
+      ctx.fillStyle = curlGrad;
+      ctx.fillRect(curlLeft, 0, splitX - curlLeft, H);
+
+      ctx.strokeStyle = 'rgba(120, 53, 15, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(splitX, 0);
+      ctx.lineTo(splitX, H);
+      ctx.stroke();
+    }
+  } else {
+    renderSceneStage(ctx, project, activeSegRange, activeLineRange, timeSec);
+  }
+
+  // Comic Climax Pop-up Impact Stamp ("BẬY NÀO!", "HẢ?!", "TOANG RỒI!", "HAHAHA!")
+  const activeLine = activeLineRange?.line;
+  const comicStamp = resolveComicPopStamp(
+    activeLine,
+    resolvedSegIdx,
+    resolvedSegIdx === timeline.segmentRanges.length - 1
+  );
+  if (comicStamp && activeLineRange) {
+    const lineElapsed = Math.max(0, timeSec - activeLineRange.startSec);
+    const stampOnRight = resolvedSegIdx % 2 === 0;
+    drawComicStarburstBadge(
+      ctx,
+      stampOnRight ? W - 215 : 215,
+      368,
+      comicStamp,
+      lineElapsed,
+      stampOnRight ? 0.09 : -0.09
+    );
+  }
+
+  // Top Hook Banner with clean non-overlapping TRUYỆN DÂN GIAN pill
   ctx.save();
   const bannerText = project.hookBanner.toUpperCase();
   ctx.font = '700 40px "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
   const textMetrics = ctx.measureText(bannerText);
-  const bannerW = Math.min(W - 120, Math.max(480, textMetrics.width + 96));
+  const bannerW = Math.min(W - 116, Math.max(520, textMetrics.width + 96));
   const bannerX = (W - bannerW) / 2;
-  const bannerY = 128;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-  drawRoundedRect(ctx, bannerX, bannerY, bannerW, 84, 20);
+  // Red "TRUYỆN DÂN GIAN" pill cleanly centered ABOVE banner with 12px gap
+  const pillW = 224;
+  const pillH = 36;
+  const pillX = (W - pillW) / 2;
+  const pillY = 74;
+  ctx.fillStyle = '#DC2626';
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#FDE047';
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 19px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRUYỆN DÂN GIAN', W / 2, pillY + pillH / 2 + 1);
+
+  // Main dark-gold hook title banner below the pill
+  const bannerY = 122;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+  drawRoundedRect(ctx, bannerX, bannerY, bannerW, 84, 22);
   ctx.fill();
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#F59E0B';
   ctx.stroke();
 
-  ctx.fillStyle = '#DC2626';
-  drawRoundedRect(ctx, bannerX + 24, bannerY - 12, 164, 28, 8);
-  ctx.fill();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('TRUYỆN DÂN GIAN', bannerX + 106, bannerY + 2);
-
   ctx.fillStyle = '#FEF08A';
   ctx.font = '700 38px "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(bannerText, W / 2, bannerY + 48, bannerW - 48);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(bannerText, W / 2, bannerY + 43, bannerW - 48);
   ctx.restore();
 
   if (activeLine && activeLine.subtitleText) {
@@ -4456,4 +4731,219 @@ export function renderShortsFrame(
     ctx.fillText('Vùng mô tả Shorts', 36, H - 315);
     ctx.restore();
   }
+}
+
+/**
+ * Generates a ready-to-upload 1080x1920 viral YouTube Shorts / TikTok cover thumbnail
+ * combining the scene backdrop, sunburst comic glow, featured prop, big expressive Chibi characters,
+ * and bold 3D gold/crimson Vietnamese title typography.
+ */
+export function renderShortsThumbnail(
+  canvas: HTMLCanvasElement,
+  project: StoryProject
+) {
+  canvas.width = SHORTS_WIDTH;
+  canvas.height = SHORTS_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const W = SHORTS_WIDTH;
+  const H = SHORTS_HEIGHT;
+
+  // Pick the most dramatic segment (prefer one with custom AI background + sceneProp)
+  const heroSeg =
+    project.segments.find((s) => Boolean(s.customBackgroundUrl) && s.sceneProp !== 'none') ??
+    project.segments.find((s) => s.sceneProp !== 'none') ??
+    project.segments[0];
+
+  // 1. Scene background cover
+  ctx.fillStyle = '#1E1B18';
+  ctx.fillRect(0, 0, W, H);
+  const bgImg = getSettingImage(
+    heroSeg?.settingId ?? project.primarySettingId,
+    heroSeg?.customBackgroundUrl
+  );
+  if (bgImg) {
+    const imgRatio = bgImg.naturalWidth / bgImg.naturalHeight;
+    const canvasRatio = W / H;
+    let drawW = W;
+    let drawH = H;
+    if (imgRatio > canvasRatio) drawW = H * imgRatio;
+    else drawH = W / imgRatio;
+    ctx.drawImage(bgImg, (W - drawW) / 2, (H - drawH) / 2, drawW, drawH);
+  }
+
+  // 2. Vibrant comic radial sunburst overlay + warm dramatic vignette
+  ctx.save();
+  ctx.translate(W / 2, H * 0.48);
+  const rayCount = 18;
+  for (let i = 0; i < rayCount; i++) {
+    const a1 = (i * Math.PI * 2) / rayCount;
+    const a2 = a1 + Math.PI / rayCount;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(254, 240, 138, 0.14)' : 'rgba(234, 88, 12, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 1350, a1, a2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const vig = ctx.createRadialGradient(W / 2, H * 0.44, 220, W / 2, H * 0.5, 1180);
+  vig.addColorStop(0, 'rgba(255, 251, 235, 0.04)');
+  vig.addColorStop(0.65, 'rgba(20, 12, 8, 0.25)');
+  vig.addColorStop(1, 'rgba(15, 10, 8, 0.78)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+
+  // 3. Featured Story Prop with glowing spotlight halo
+  if (heroSeg && heroSeg.sceneProp !== 'none') {
+    ctx.save();
+    ctx.translate(0, -145);
+    drawSceneProp(ctx, heroSeg.sceneProp, 0.6, heroSeg.customPropSvg, W / 2, true);
+    ctx.restore();
+  }
+
+  // 4. Big expressive lead Chibi characters posed heroically
+  const leads = project.characters.slice(0, 3);
+  if (leads.length === 1) {
+    drawFolkCharacter(ctx, leads[0], W * 0.5, 1265, 2.05, 0.6, {
+      isSpeaking: true,
+      emotion: 'laugh',
+      action: 'cheering',
+      seedOffset: 0.4,
+    });
+  } else if (leads.length === 2) {
+    drawFolkCharacter(ctx, leads[0], W * 0.27, 1250, 1.72, 0.6, {
+      isSpeaking: true,
+      emotion: 'proud',
+      action: 'reaching_prop',
+      flipHorizontal: false,
+      seedOffset: 0.2,
+    });
+    drawFolkCharacter(ctx, leads[1], W * 0.73, 1250, 1.72, 0.6, {
+      isSpeaking: false,
+      emotion: 'shocked',
+      action: 'fanning',
+      flipHorizontal: true,
+      seedOffset: 1.3,
+    });
+  } else if (leads.length >= 3) {
+    drawFolkCharacter(ctx, leads[1], W * 0.22, 1185, 1.48, 0.6, {
+      isSpeaking: false,
+      emotion: 'angry',
+      action: 'fanning',
+      flipHorizontal: false,
+      seedOffset: 0.9,
+    });
+    drawFolkCharacter(ctx, leads[2], W * 0.78, 1185, 1.48, 0.6, {
+      isSpeaking: false,
+      emotion: 'shocked',
+      action: 'swinging_cane',
+      flipHorizontal: true,
+      seedOffset: 1.7,
+    });
+    drawFolkCharacter(ctx, leads[0], W * 0.5, 1295, 1.78, 0.6, {
+      isSpeaking: true,
+      emotion: 'laugh',
+      action: 'reaching_prop',
+      flipHorizontal: false,
+      seedOffset: 0.2,
+    });
+  }
+
+  // 5. Lower dark cinematic base gradient so 3D title pops unmistakably
+  const botGrad = ctx.createLinearGradient(0, 1240, 0, H);
+  botGrad.addColorStop(0, 'rgba(15, 10, 8, 0)');
+  botGrad.addColorStop(0.35, 'rgba(15, 10, 8, 0.65)');
+  botGrad.addColorStop(1, 'rgba(15, 10, 8, 0.92)');
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, 1240, W, H - 1240);
+
+  // 6. Top Category Badge & Comic Starburst
+  ctx.save();
+  const topPillW = 430;
+  const topPillH = 62;
+  const topPillX = (W - topPillW) / 2;
+  const topPillY = 92;
+  const pillGrad = ctx.createLinearGradient(topPillX, topPillY, topPillX, topPillY + topPillH);
+  pillGrad.addColorStop(0, '#EF4444');
+  pillGrad.addColorStop(1, '#B91C1C');
+  ctx.fillStyle = pillGrad;
+  drawRoundedRect(ctx, topPillX, topPillY, topPillW, topPillH, 31);
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#FDE047';
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TRUYỆN DÂN GIAN HÀI', W / 2, topPillY + topPillH / 2 + 2);
+  ctx.restore();
+
+  drawComicStarburstBadge(
+    ctx,
+    W - 210,
+    310,
+    { text: 'CƯỜI XỈU!', bgA: '#FACC15', bgB: '#F59E0B', textCol: '#991B1B' },
+    0.5,
+    0.12
+  );
+
+  // 7. Giant 3D Viral Title Typography (Red/Gold folk border)
+  ctx.save();
+  const mainTitle = (project.storyTitle || project.hookBanner || 'TRUYỆN DÂN GIAN').toUpperCase();
+  ctx.font = '900 96px "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif';
+  const titleLines = wrapVietnameseText(ctx, mainTitle, W - 120).slice(0, 3);
+  const titleLineH = 108;
+  const startY = 1485 - ((titleLines.length - 1) * titleLineH) / 2;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  titleLines.forEach((line, idx) => {
+    const ty = startY + idx * titleLineH;
+    // Deep 3D extrusion drop shadow
+    ctx.lineWidth = 26;
+    ctx.strokeStyle = '#2A120A';
+    ctx.strokeText(line, W / 2 + 6, ty + 12, W - 96);
+
+    // Vivid crimson outer border
+    ctx.lineWidth = 20;
+    ctx.strokeStyle = '#B91C1C';
+    ctx.strokeText(line, W / 2, ty, W - 96);
+
+    // Warm golden-yellow vertical gradient fill
+    const txtGrad = ctx.createLinearGradient(0, ty - 48, 0, ty + 48);
+    txtGrad.addColorStop(0, '#FFFBEB');
+    txtGrad.addColorStop(0.35, '#FDE047');
+    txtGrad.addColorStop(1, '#F59E0B');
+    ctx.fillStyle = txtGrad;
+    ctx.fillText(line, W / 2, ty, W - 96);
+  });
+
+  // Sub-banner hook strip at bottom
+  const hookSub = (project.hookBanner || '').toUpperCase();
+  if (hookSub && hookSub !== mainTitle) {
+    const stripY = startY + titleLines.length * titleLineH - 18;
+    ctx.font = '800 36px "Plus Jakarta Sans", sans-serif';
+    const sw = Math.min(W - 110, Math.max(460, ctx.measureText(hookSub).width + 80));
+    ctx.fillStyle = '#C81E1E';
+    drawRoundedRect(ctx, (W - sw) / 2, stripY, sw, 68, 18);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#FDE047';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(hookSub, W / 2, stripY + 35, sw - 40);
+  }
+
+  // Decorative folk frame border around full thumbnail
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+  ctx.lineWidth = 10;
+  drawRoundedRect(ctx, 22, 22, W - 44, H - 44, 28);
+  ctx.stroke();
+  ctx.restore();
 }

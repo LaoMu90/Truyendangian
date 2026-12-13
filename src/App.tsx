@@ -3,6 +3,7 @@ import { ApiSettingsModal, type ApiConfigState } from './components/ApiSettingsM
 import { BackgroundLibraryView } from './components/BackgroundLibraryView';
 import { CharacterBibleView } from './components/CharacterBibleView';
 import { Header, type StudioTab } from './components/Header';
+import { ProjectsLibraryView } from './components/ProjectsLibraryView';
 import { ShortsPreviewPlayer } from './components/ShortsPreviewPlayer';
 import { SkillBlueprintView, YouTubePublishView } from './components/SkillBlueprintView';
 import { StoryboardEditor } from './components/StoryboardEditor';
@@ -15,6 +16,7 @@ import type {
   PacingMode,
   SavedBackgroundItem,
   SavedCharacterSprite,
+  SavedProjectSummary,
   StoryProject,
   StorySegment,
   VoiceName,
@@ -31,6 +33,7 @@ const INITIAL_DEMO_PROJECT: StoryProject = {
   narratorStyle: 'Giọng kể chuyện Hà Nội ấm áp, nhấn nhá hài hước',
   includeFolkMusic: true,
   folkMusicVolume: 0.22,
+  transitionStyle: 'page_flip',
   primarySettingId: 'banyan_yard',
   characters: [
     {
@@ -332,8 +335,20 @@ export default function App() {
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
   const [savedBackgrounds, setSavedBackgrounds] = useState<SavedBackgroundItem[]>([]);
   const [savedSprites, setSavedSprites] = useState<SavedCharacterSprite[]>([]);
+  const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
+  const [isSavingProject, setIsSavingProject] = useState(false);
+  const [lastSavedMessage, setLastSavedMessage] = useState<string | null>(null);
+  const [loadingProjectId, setLoadingProjectId] = useState<string | null>(null);
   const [isGeneratingBackgrounds, setIsGeneratingBackgrounds] = useState(false);
   const [regeneratingPropSegId, setRegeneratingPropSegId] = useState<string | null>(null);
+
+  const refreshSavedProjects = () => {
+    fetchJsonSafe<{ items: SavedProjectSummary[] }>('/api/projects')
+      .then((res) => setSavedProjects(Array.isArray(res.items) ? res.items : []))
+      .catch(() => {
+        // Ignore load error
+      });
+  };
 
   useEffect(() => {
     fetchJsonSafe<ApiConfigState>('/api/settings/api-config')
@@ -351,7 +366,75 @@ export default function App() {
       .catch(() => {
         // Ignore initial load error
       });
+    refreshSavedProjects();
   }, []);
+
+  const handleSaveCurrentProject = async () => {
+    if (!project) return;
+    setIsSavingProject(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchJsonSafe<{ ok: boolean; item: SavedProjectSummary }>('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project }),
+      });
+      setSavedProjects((prev) => [res.item, ...prev.filter((p) => p.id !== res.item.id)]);
+      setLastSavedMessage(`Đã lưu dự án "${res.item.storyTitle}" lên ổ cứng.`);
+      window.setTimeout(() => setLastSavedMessage(null), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể lưu dự án lên ổ cứng.');
+    } finally {
+      setIsSavingProject(false);
+    }
+  };
+
+  const handleOpenSavedProject = async (id: string) => {
+    setLoadingProjectId(id);
+    setErrorMsg(null);
+    try {
+      const res = await fetchJsonSafe<{ ok: boolean; project: StoryProject }>(
+        `/api/projects/${encodeURIComponent(id)}`
+      );
+      setProject(res.project);
+      setTitleOrText(res.project.sourceInput || res.project.storyTitle);
+      setActiveSegmentId(res.project.segments[0]?.id ?? null);
+      setExportState({ phase: 'idle', percent: 0, message: '' });
+      setActiveTab('storyboard');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể mở dự án đã lưu.');
+    } finally {
+      setLoadingProjectId(null);
+    }
+  };
+
+  const handleDuplicateSavedProject = async (id: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await fetchJsonSafe<{
+        ok: boolean;
+        item: SavedProjectSummary;
+        project: StoryProject;
+      }>(`/api/projects/${encodeURIComponent(id)}/duplicate`, {
+        method: 'POST',
+      });
+      setSavedProjects((prev) => [res.item, ...prev.filter((p) => p.id !== res.item.id)]);
+      setLastSavedMessage(`Đã nhân bản thành "${res.item.storyTitle}".`);
+      window.setTimeout(() => setLastSavedMessage(null), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể nhân bản dự án.');
+    }
+  };
+
+  const handleDeleteSavedProject = async (id: string) => {
+    setErrorMsg(null);
+    try {
+      await fetchJsonSafe(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setSavedProjects((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể xóa dự án.');
+    }
+  };
 
   // Save custom asset library to localStorage
   useEffect(() => {
@@ -809,6 +892,7 @@ export default function App() {
       setActiveSegmentId(generatedProject.segments[0]?.id ?? null);
       setActiveTab('storyboard');
       setIsGeneratingStory(false);
+      refreshSavedProjects();
 
       // Immediately generate/reuse AI backgrounds and Northern Vietnamese voiceover in parallel
       await Promise.all([
@@ -846,7 +930,7 @@ export default function App() {
   const handleUpdateLine = (
     segId: string,
     lineId: string,
-    field: 'text' | 'subtitleText' | 'action' | 'emotion',
+    field: 'text' | 'subtitleText' | 'action' | 'emotion' | 'comicStamp',
     value: string
   ) => {
     setProject((prev) =>
@@ -965,6 +1049,9 @@ export default function App() {
         apiConfigured={Boolean(apiConfig?.configured)}
         activeModelLabel={apiConfig?.effectivePrimaryModel || apiConfig?.model || 'Gemini'}
         onOpenApiSettings={() => setIsApiModalOpen(true)}
+        savedProjectCount={savedProjects.length}
+        isSavingProject={isSavingProject}
+        onSaveProjectClick={handleSaveCurrentProject}
       />
 
       {apiConfig && !apiConfig.configured && (
@@ -980,6 +1067,21 @@ export default function App() {
               className="px-3 py-1.5 rounded-lg font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors"
             >
               Cài đặt API Key ngay
+            </button>
+          </div>
+        </div>
+      )}
+
+      {lastSavedMessage && activeTab !== 'projects' && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-4 sm:px-6 py-2 text-xs text-emerald-900">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-2">
+            <span>{lastSavedMessage}</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('projects')}
+              className="font-semibold underline hover:text-emerald-950"
+            >
+              Xem kho dự án
             </button>
           </div>
         </div>
@@ -1040,6 +1142,20 @@ export default function App() {
                 isGeneratingAnyBg={isGeneratingAnyBg}
                 onRegenerateCustomProp={handleRegenerateCustomProp}
                 regeneratingPropSegId={regeneratingPropSegId}
+              />
+            )}
+
+            {activeTab === 'projects' && (
+              <ProjectsLibraryView
+                currentProject={project}
+                savedProjects={savedProjects}
+                isSavingProject={isSavingProject}
+                lastSavedMessage={lastSavedMessage}
+                loadingProjectId={loadingProjectId}
+                onSaveCurrentProject={handleSaveCurrentProject}
+                onOpenProject={handleOpenSavedProject}
+                onDuplicateProject={handleDuplicateSavedProject}
+                onDeleteProject={handleDeleteSavedProject}
               />
             )}
 
@@ -1140,6 +1256,9 @@ export default function App() {
             }
             onMusicVolumeChange={(vol) =>
               setProject((p) => (p ? { ...p, folkMusicVolume: vol } : p))
+            }
+            onTransitionChange={(transitionStyle) =>
+              setProject((p) => (p ? { ...p, transitionStyle } : p))
             }
             exportState={exportState}
           />

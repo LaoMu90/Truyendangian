@@ -21,7 +21,7 @@ interface StoryboardEditorProps {
   onUpdateLine: (
     segId: string,
     lineId: string,
-    field: 'text' | 'subtitleText' | 'action' | 'emotion',
+    field: 'text' | 'subtitleText' | 'action' | 'emotion' | 'comicStamp',
     value: string
   ) => void;
   onRegenerateTts: (segId: string) => void;
@@ -397,7 +397,15 @@ export function StoryboardEditor({
                   <div key={line.id} className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="font-semibold text-slate-700">{line.speakerName}</span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={line.comicStamp ?? ''}
+                          onChange={(e) => onUpdateLine(seg.id, line.id, 'comicStamp', e.target.value)}
+                          placeholder="Chữ nổi (VD: HẢ?!)"
+                          title='Nhập chữ hiệu ứng bật lên (VD: "BẬY NÀO!", "HẢ?!", "TOANG RỒI!"). Để trống = tự động, gõ "-" để ẩn.'
+                          className="w-28 rounded border border-amber-200 bg-amber-50/60 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 placeholder:text-amber-700/50 focus:bg-white focus:border-[#C81E1E] focus:outline-none"
+                        />
                         <select
                           value={line.action}
                           onChange={(e) => onUpdateLine(seg.id, line.id, 'action', e.target.value as ActionType)}
