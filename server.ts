@@ -59,6 +59,19 @@ import {
   listSavedProjects,
   saveProjectToLibrary,
 } from './server/projectLibrary.ts';
+import {
+  completeYouTubeOAuthCallback,
+  createYouTubeAuthUrl,
+  disconnectYouTubeAccount,
+  fetchYouTubeChannelDashboard,
+  getLatestExportInfo,
+  getYouTubePublicStatus,
+  resolveExportedMp4Path,
+  saveExportedMp4Copy,
+  saveYouTubeCredentials,
+  uploadShortToYouTube,
+  type YouTubePrivacyStatus,
+} from './server/youtubeClient.ts';
 
 // Load any UI-saved API configuration before handling requests
 applyStoredApiConfigToEnv();
@@ -295,7 +308,7 @@ function buildConfigResponsePayload() {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '150mb' }));
 
   app.get('/api/health', (_req, res) => {
     const mainStats = geminiKeyPool.getPoolStats();
@@ -1074,6 +1087,170 @@ COMPOSITION FOR AUTOMATIC CUTOUT (CRITICAL):
       return;
     }
     res.json({ ok: true });
+  });
+
+  // =========================================================================
+  // YouTube Data API v3 — OAuth 2.0, Resumable Shorts Upload & Scheduling
+  // =========================================================================
+  const buildYouTubeRedirectUri = (req: express.Request): string => {
+    const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0] || req.protocol || 'http';
+    const host = req.headers.host || `localhost:${process.env.PORT || 3000}`;
+    return `${proto}://${host}/api/youtube/oauth/callback`;
+  };
+
+  app.get('/api/exports/latest', (_req, res) => {
+    res.json({ latestExport: getLatestExportInfo() });
+  });
+
+  app.get('/api/youtube/status', (req, res) => {
+    res.json(getYouTubePublicStatus(buildYouTubeRedirectUri(req)));
+  });
+
+  app.post('/api/youtube/credentials', (req, res) => {
+    try {
+      const { clientId, clientSecret, rawJson } = req.body ?? {};
+      saveYouTubeCredentials({ clientId, clientSecret, rawJson });
+      res.json({ ok: true, ...getYouTubePublicStatus(buildYouTubeRedirectUri(req)) });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Không thể lưu Google OAuth Credentials.',
+      });
+    }
+  });
+
+  app.get('/api/youtube/auth-url', (req, res) => {
+    try {
+      const redirectUri = buildYouTubeRedirectUri(req);
+      const authUrl = createYouTubeAuthUrl(redirectUri);
+      res.json({ ok: true, authUrl, redirectUri });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Không thể tạo liên kết đăng nhập Google.',
+      });
+    }
+  });
+
+  app.get('/api/youtube/oauth/callback', async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+
+    const renderCallbackHtml = (ok: boolean, message: string) => {
+      const safeMsg = message.replace(/[<>&"]/g, (c) =>
+        ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] || c)
+      );
+      return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><title>Kết nối YouTube — Làng Cười Shorts</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#FFFDF7;color:#1E293B;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}
+.card{max-width:440px;background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:28px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,0.06)}
+h1{font-size:18px;margin:0 0 10px;color:${ok ? '#047857' : '#B91C1C'}}p{font-size:13px;line-height:1.6;color:#475569;margin:0 0 18px}
+button{background:#0F172A;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer}</style></head>
+<body><div class="card"><h1>${ok ? 'Kết nối kênh YouTube thành công!' : 'Chưa thể kết nối YouTube'}</h1>
+<p>${safeMsg}</p><button onclick="window.close()">Đóng cửa sổ này</button></div>
+<script>try{if(window.opener){window.opener.postMessage({type:'langcuoi:youtube-oauth',ok:${ok ? 'true' : 'false'},message:${JSON.stringify(message)}},'*');}}catch(e){}
+${ok ? 'setTimeout(function(){window.close();},1400);' : ''}</script></body></html>`;
+    };
+
+    if (oauthErr) {
+      res.status(400).send(renderCallbackHtml(false, `Google trả về lỗi: ${oauthErr}`));
+      return;
+    }
+    if (!code || !state) {
+      res.status(400).send(renderCallbackHtml(false, 'Thiếu mã xác thực (code/state) từ Google.'));
+      return;
+    }
+
+    try {
+      const channel = await completeYouTubeOAuthCallback(code, state);
+      const label = channel ? `Đã kết nối thành công với kênh "${channel.title}". Cửa sổ sẽ tự đóng...` : 'Đã xác thực thành công. Cửa sổ sẽ tự đóng...';
+      res.status(200).send(renderCallbackHtml(true, label));
+    } catch (err) {
+      res
+        .status(400)
+        .send(
+          renderCallbackHtml(
+            false,
+            err instanceof Error ? err.message : 'Lỗi xác thực OAuth YouTube.'
+          )
+        );
+    }
+  });
+
+  app.post('/api/youtube/disconnect', (req, res) => {
+    const clearCredentials = Boolean(req.body?.clearCredentials);
+    disconnectYouTubeAccount(clearCredentials);
+    res.json({ ok: true, ...getYouTubePublicStatus(buildYouTubeRedirectUri(req)) });
+  });
+
+  app.get('/api/youtube/channel-videos', async (_req, res) => {
+    try {
+      const data = await fetchYouTubeChannelDashboard();
+      res.json({ ok: true, ...data });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Không thể tải dữ liệu kênh YouTube.',
+      });
+    }
+  });
+
+  app.post('/api/youtube/upload', async (req, res) => {
+    try {
+      const {
+        exportId,
+        videoBase64,
+        title,
+        description = '',
+        tags = [],
+        privacyStatus = 'private',
+        publishAt = '',
+        madeForKids = false,
+        postFirstComment = false,
+        firstCommentText = '',
+      } = req.body ?? {};
+
+      let videoBuffer: Buffer | null = null;
+      if (typeof exportId === 'string' && exportId.trim()) {
+        const mp4Path = resolveExportedMp4Path(exportId.trim());
+        if (!mp4Path) {
+          res.status(404).json({
+            error: 'Không tìm thấy file MP4 vừa xuất trên máy chủ. Hãy bấm "Xuất MP4 & Đăng ngay" hoặc chọn file MP4 từ máy.',
+          });
+          return;
+        }
+        videoBuffer = fs.readFileSync(mp4Path);
+      } else if (typeof videoBase64 === 'string' && videoBase64.trim()) {
+        const raw = videoBase64.includes(',') ? videoBase64.split(',')[1] : videoBase64;
+        videoBuffer = Buffer.from(raw, 'base64');
+      }
+
+      if (!videoBuffer || videoBuffer.length < 100) {
+        res.status(400).json({
+          error: 'Chưa có file video MP4 để tải lên YouTube. Hãy xuất MP4 trước hoặc chọn file .mp4 từ máy tính.',
+        });
+        return;
+      }
+
+      const validPriv: YouTubePrivacyStatus =
+        privacyStatus === 'public' || privacyStatus === 'unlisted' ? privacyStatus : 'private';
+
+      const record = await uploadShortToYouTube({
+        videoBuffer,
+        title: typeof title === 'string' && title.trim() ? title.trim() : 'Truyện Dân Gian #Shorts',
+        description: typeof description === 'string' ? description : '',
+        tags: Array.isArray(tags) ? tags.map(String) : [],
+        privacyStatus: validPriv,
+        publishAt: typeof publishAt === 'string' && publishAt.trim() ? publishAt.trim() : undefined,
+        madeForKids: Boolean(madeForKids),
+        postFirstComment: Boolean(postFirstComment),
+        firstCommentText: typeof firstCommentText === 'string' ? firstCommentText : '',
+      });
+
+      res.json({ ok: true, record, status: getYouTubePublicStatus(buildYouTubeRedirectUri(req)) });
+    } catch (err) {
+      console.error('YouTube upload error:', err);
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Lỗi tải video lên YouTube.',
+      });
+    }
   });
 
   function buildFallbackFolkSvg(kind: 'character' | 'prop'): string {
@@ -2146,8 +2323,20 @@ NHIỆM VỤ BẮT BUỘC:
         outputPath,
       ]);
 
+      let exportId = '';
+      try {
+        const saved = saveExportedMp4Copy(outputPath, job.fileName);
+        exportId = saved.exportId;
+      } catch (copyErr) {
+        console.warn('Could not cache exported MP4 copy for YouTube upload:', copyErr);
+      }
+
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Content-Disposition', `attachment; filename="${job.fileName}"`);
+      if (exportId) {
+        res.setHeader('X-Export-Id', exportId);
+        res.setHeader('Access-Control-Expose-Headers', 'X-Export-Id');
+      }
       const stream = fs.createReadStream(outputPath);
       stream.pipe(res);
       stream.on('close', () => {

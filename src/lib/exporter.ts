@@ -15,10 +15,16 @@ export interface ExportProgressState {
   message: string;
 }
 
+export interface ExportResult {
+  exportId: string | null;
+  fileName: string;
+}
+
 export async function exportProjectToMp4(
   project: StoryProject,
-  onProgress: (state: ExportProgressState) => void
-): Promise<void> {
+  onProgress: (state: ExportProgressState) => void,
+  options?: { skipBrowserDownload?: boolean }
+): Promise<ExportResult> {
   const fps = 24;
   onProgress({ phase: 'preparing', percent: 4, message: 'Đang chuẩn bị hình nền, nhân vật và âm thanh...' });
 
@@ -34,6 +40,7 @@ export async function exportProjectToMp4(
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_|_$/g, '');
+  const outFileName = `${slug || 'truyen_cuoi'}_shorts.mp4`;
 
   const { jobId, totalFrames, totalDurationSec } = await fetchJsonSafe<{
     jobId: string;
@@ -46,7 +53,7 @@ export async function exportProjectToMp4(
       fps,
       includeFolkMusic: project.includeFolkMusic,
       folkMusicVolume: project.folkMusicVolume,
-      fileName: `${slug || 'truyen_cuoi'}_shorts.mp4`,
+      fileName: outFileName,
       segments: project.segments.map((s) => ({
         id: s.id,
         audioBase64: s.audioBase64 || null,
@@ -122,19 +129,27 @@ export async function exportProjectToMp4(
     }
   }
 
+  const exportId = finalizeRes.headers.get('x-export-id');
   const mp4Blob = await finalizeRes.blob();
-  const downloadUrl = URL.createObjectURL(mp4Blob);
-  const a = document.createElement('a');
-  a.href = downloadUrl;
-  a.download = `${slug || 'truyen_cuoi'}_shorts.mp4`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(downloadUrl);
+
+  if (!options?.skipBrowserDownload) {
+    const downloadUrl = URL.createObjectURL(mp4Blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = outFileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(downloadUrl);
+  }
 
   onProgress({
     phase: 'done',
     percent: 100,
-    message: 'Đã tải xuống file MP4 chuẩn YouTube Shorts!',
+    message: options?.skipBrowserDownload
+      ? 'Đã xuất xong MP4 — chuẩn bị đăng lên YouTube Shorts!'
+      : 'Đã tải xuống file MP4 chuẩn YouTube Shorts!',
   });
+
+  return { exportId, fileName: outFileName };
 }

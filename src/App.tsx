@@ -5,9 +5,10 @@ import { CharacterBibleView } from './components/CharacterBibleView';
 import { Header, type StudioTab } from './components/Header';
 import { ProjectsLibraryView } from './components/ProjectsLibraryView';
 import { ShortsPreviewPlayer } from './components/ShortsPreviewPlayer';
-import { SkillBlueprintView, YouTubePublishView } from './components/SkillBlueprintView';
+import { SkillBlueprintView } from './components/SkillBlueprintView';
 import { StoryboardEditor } from './components/StoryboardEditor';
 import { StoryInputPanel } from './components/StoryInputPanel';
+import { YouTubePublishView, type LatestExportInfo } from './components/YouTubePublishView';
 import { exportProjectToMp4, type ExportProgressState } from './lib/exporter';
 import { fetchJsonSafe } from './lib/safeFetch';
 import type {
@@ -341,6 +342,7 @@ export default function App() {
   const [loadingProjectId, setLoadingProjectId] = useState<string | null>(null);
   const [isGeneratingBackgrounds, setIsGeneratingBackgrounds] = useState(false);
   const [regeneratingPropSegId, setRegeneratingPropSegId] = useState<string | null>(null);
+  const [latestExport, setLatestExport] = useState<LatestExportInfo | null>(null);
 
   const refreshSavedProjects = () => {
     fetchJsonSafe<{ items: SavedProjectSummary[] }>('/api/projects')
@@ -363,6 +365,13 @@ export default function App() {
       });
     fetchJsonSafe<{ items: SavedCharacterSprite[] }>('/api/characters/library')
       .then((res) => setSavedSprites(Array.isArray(res.items) ? res.items : []))
+      .catch(() => {
+        // Ignore initial load error
+      });
+    fetchJsonSafe<{ ok: boolean; latestExport: LatestExportInfo | null }>('/api/exports/latest')
+      .then((res) => {
+        if (res.latestExport) setLatestExport(res.latestExport);
+      })
       .catch(() => {
         // Ignore initial load error
       });
@@ -950,13 +959,12 @@ export default function App() {
     );
   };
 
-  const handleExportClick = async () => {
-    if (!project) return;
+  const runMp4Export = async (skipBrowserDownload = false): Promise<LatestExportInfo | null> => {
+    if (!project) return null;
     setErrorMsg(null);
     try {
-      // Ensure any un-voiced segments get voiced automatically before MP4 export if none exist yet
       const needsAudio = project.segments.some((s) => !s.audioBase64);
-      let latestProject = project;
+      let readyProject = project;
       if (needsAudio) {
         setExportState({
           phase: 'preparing',
@@ -964,64 +972,69 @@ export default function App() {
           message: 'Đang tự động thu âm giọng miền Bắc cho các cảnh còn thiếu...',
         });
         setIsGeneratingAudio(true);
-        for (const seg of project.segments) {
+        const updatedSegs = [...project.segments];
+        for (let i = 0; i < updatedSegs.length; i++) {
+          const seg = updatedSegs[i];
           if (!seg.audioBase64) {
-            await generateSegmentAudio(latestProject, seg.id);
+            try {
+              const d = await fetchJsonSafe<{
+                audioBase64: string;
+                audioMimeType: string;
+                durationSec: number;
+              }>('/api/tts/segment', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  lines: seg.lines,
+                  narratorVoiceName: project.narratorVoiceName,
+                  narratorStyle: project.narratorStyle,
+                  characters: project.characters,
+                }),
+              });
+              updatedSegs[i] = {
+                ...seg,
+                audioBase64: d.audioBase64,
+                audioMimeType: d.audioMimeType,
+                audioDurationSec: d.durationSec,
+                ttsStatus: 'ready',
+                ttsError: undefined,
+              };
+            } catch {
+              // Keep segment unvoiced if TTS fails here; export still proceeds with fallback duration
+            }
           }
         }
         setIsGeneratingAudio(false);
-        // Read latest state via functional setter trick or re-fetch from DOM state isn't instant,
-        // so let's notify user or grab via ref? Even cleaner: compute inline!
+        readyProject = { ...project, segments: updatedSegs };
+        setProject(readyProject);
       }
-      await exportProjectToMp4(
-        // Use a fresh state check via setProject callback? Let's pass current project if already voiced,
-        // or fetch missing segments synchronously into a local array before calling exportProjectToMp4!
-        await (async () => {
-          if (!needsAudio) return project;
-          const updatedSegs = [...project.segments];
-          for (let i = 0; i < updatedSegs.length; i++) {
-            const seg = updatedSegs[i];
-            if (!seg.audioBase64) {
-              try {
-                const d = await fetchJsonSafe<{
-                  audioBase64: string;
-                  audioMimeType: string;
-                  durationSec: number;
-                }>('/api/tts/segment', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    lines: seg.lines,
-                    narratorVoiceName: project.narratorVoiceName,
-                    narratorStyle: project.narratorStyle,
-                    characters: project.characters,
-                  }),
-                });
-                updatedSegs[i] = {
-                  ...seg,
-                  audioBase64: d.audioBase64,
-                  audioMimeType: d.audioMimeType,
-                  audioDurationSec: d.durationSec,
-                  ttsStatus: 'ready',
-                };
-              } catch {
-                // Keep segment unvoiced if TTS fails here; export still proceeds with fallback duration
-              }
-            }
-          }
-          const synced = { ...project, segments: updatedSegs };
-          setProject(synced);
-          return synced;
-        })(),
-        setExportState
-      );
+
+      const exported = await exportProjectToMp4(readyProject, setExportState, {
+        skipBrowserDownload,
+      });
+      if (exported.exportId) {
+        const info: LatestExportInfo = {
+          exportId: exported.exportId,
+          fileName: exported.fileName,
+          createdAt: new Date().toISOString(),
+        };
+        setLatestExport(info);
+        return info;
+      }
+      return null;
     } catch (err) {
+      setIsGeneratingAudio(false);
       setExportState({
         phase: 'error',
         percent: 0,
         message: err instanceof Error ? err.message : 'Lỗi xuất video MP4.',
       });
+      return null;
     }
+  };
+
+  const handleExportClick = async () => {
+    await runMp4Export(false);
   };
 
   const isExporting =
@@ -1242,7 +1255,14 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'youtube' && <YouTubePublishView project={project} />}
+            {activeTab === 'youtube' && (
+              <YouTubePublishView
+                project={project}
+                latestExport={latestExport}
+                isExporting={isExporting}
+                onExportForYouTube={() => runMp4Export(true)}
+              />
+            )}
 
             {activeTab === 'skill' && <SkillBlueprintView project={project} />}
           </section>
